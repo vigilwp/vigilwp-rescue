@@ -42,7 +42,7 @@ sudo -u client php cli.php /home/client/public_html clean
 sudo -u client php cli.php /home/client/public_html undo
 ```
 
-`--json` gives an answer for your own tools. `--cache=/folder` downloads each original only once.
+`--json` gives an answer for your own tools. `--cache=/folder` downloads each original only once. Every option, exit code and field of the answer: [the command line](docs/COMMAND-LINE.md).
 
 ## Privacy
 
@@ -78,10 +78,21 @@ The fingerprint (SHA-256) of each version stands in its release, and that of the
 | `lib/cases.php`, `lib/hostile.php` | The attacks it knows by name, and addresses that hackers load programs from (as fingerprints) |
 | `lib/texts.php` | Every sentence, in English and in French |
 
+## Is it tested?
+
+Every change here goes through public tests on real WordPress sites, and through two programs that read the code for mistakes ([results](../../actions/workflows/tests.yml)). A healthy site must stay without an accusation. One harmless changed line must be found, repaired, and put back exactly by `undo`, down to the date of the file. You need only Docker to run them yourself:
+
+```sh
+bash tests/run.sh
+```
+
+These tests contain no hack: a practice hack would show others how to build one. We keep those tests to ourselves, so the public ones do not tell you how much the tool finds on a site that is really hacked.
+
 ## Something is wrong?
 
-- **A mistake in the tool:** open an [issue](../../issues). Please never write a password or the address of a hacked site there: everybody can read it.
+- **A mistake in the tool, or an idea:** open an [issue](../../issues). Please never write a password or the address of a hacked site there: everybody can read it.
 - **A security hole in the tool:** see [SECURITY.md](SECURITY.md).
+- **You want to change something:** see [CONTRIBUTING.md](CONTRIBUTING.md). Changes come as pull requests, and a new function needs a test.
 
 ## Who makes it
 
