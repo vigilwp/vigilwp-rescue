@@ -60,4 +60,9 @@ return array(
 		'function vigilwp_rescue_config( $path, $root = \'\' ) {', 'function vigilwp_rescue_config( $path, $root = \'\' ) { $new = fn() => 1;',
 		'PHP 7.2',
 	),
+	'lets a file name play with the terminal' => array(
+		'cli.php',
+		"str_pad( \$f['a'] . '/' . \$f['k'], 20 ) . \$plain( \$f['n'] )", "str_pad( \$f['a'] . '/' . \$f['k'], 20 ) . \$f['n']",
+		'strange signs in the name of a file are written out',
+	),
 );

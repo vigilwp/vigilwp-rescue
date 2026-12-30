@@ -103,17 +103,23 @@ if ( isset( $flags['json'] ) ) {
 	exit( $left ? 1 : 0 );
 }
 $n = array( 0, 0, 0 );
+// A hacker chooses the names of the files. Signs that give orders to a terminal, or turn the direction of the text, are shown, not obeyed.
+$plain = function ( $s ) {
+	return preg_replace_callback( '/[\x00-\x1f\x7f]|\xc2[\x80-\x9f]|\xe2\x80[\x8b-\x8f\xa8-\xae]|\xe2\x81[\xa0-\xaf]|\xef\xbb\xbf/', function ( $m ) {
+		return '\x' . bin2hex( $m[0] );
+	}, (string) $s );
+};
 foreach ( $r['found'] as $f ) {
 	$n[ $f['s'] ]++;
 	if ( $f['s'] || isset( $flags['v'] ) ) {
-		echo str_pad( '#' . $f['id'], 5 ) . str_pad( empty( $f['ok'] ) ? array( 'note', 'ASK', 'FOUND' )[ $f['s'] ] : 'OUT', 6 ) . str_pad( $f['a'] . '/' . $f['k'], 20 ) . $f['n'] . '  (' . implode( ', ', $f['w'] ) . ")\n";
+		echo str_pad( '#' . $f['id'], 5 ) . str_pad( empty( $f['ok'] ) ? array( 'note', 'ASK', 'FOUND' )[ $f['s'] ] : 'OUT', 6 ) . str_pad( $f['a'] . '/' . $f['k'], 20 ) . $plain( $f['n'] ) . '  (' . implode( ', ', $f['w'] ) . ")\n";
 	}
 }
 foreach ( $r['cases'] as $id => $s ) {
 	echo "CASE  $id: $s\n";
 }
 foreach ( $r['notes'] as $x ) {
-	echo 'NOTE  ' . implode( ' ', $x ) . "\n";
+	echo 'NOTE  ' . $plain( implode( ' ', $x ) ) . "\n";
 }
 echo "$job: {$n[2]} certain, {$n[1]} to decide, " . count( $r['failed'] ) . " failed, {$r['took']} s, " . json_encode( $r['count'] ) . "\n";
 exit( $left ? 1 : 0 );

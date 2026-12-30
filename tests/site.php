@@ -346,6 +346,12 @@ $d = array_filter( differences( $healthy, picture() ), function ( $name ) { // W
 check( 'everything put back: also the old keys', ! $r['failed'] && ! $d && file_get_contents( SITE . '/wp-config.php' ) === $conf, words( $d ) );
 check( 'no warning from PHP on the way', '' === trim( $said ), substr( $said, 0, 600 ) );
 
+$name = "wp-includes/list\x1b[31m\r\u{202e}.php"; // signs that make a terminal change its color, or write over a line
+file_put_contents( SITE . '/' . $name, "<?php\n\$shopping_list = array( 'bread' );\n" );
+list( , $out ) = program( array( PHP_BINARY, '/w/cli.php', SITE, '--work=' . WORK, '--cache=' . CACHE ) );
+check( 'strange signs in the name of a file are written out, they never reach the terminal', false !== strpos( $out, 'list\x1b[31m' ) && ! preg_match( '/[^\P{C}\n]/u', $out ), json_encode( $out ) );
+unlink( SITE . '/' . $name );
+
 say( $wrong ? "$wrong WRONG" : 'everything is right' );
 if ( 'prepare' === $argv[1] && ! $wrong ) {
 	program( array( 'tar', 'rf', '/tmp/site.tar', '-C', '/tmp', basename( CACHE ) ) );
