@@ -36,7 +36,7 @@ if ( '' !== $vigilwp_root && isset( $_GET['s'] ) && is_string( $_GET['s'] ) ) {
 }
 
 ( function ( $root ) {
-	@ini_set( 'display_errors', '0' );
+	function_exists( 'ini_set' ) && @ini_set( 'display_errors', '0' );
 	while ( ob_get_level() && @ob_end_clean() );
 	header( 'Cache-Control: no-store' );
 	header( 'X-Robots-Tag: noindex' );

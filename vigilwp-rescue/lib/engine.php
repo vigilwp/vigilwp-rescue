@@ -70,8 +70,12 @@ class VigilWP_Rescue_Engine {
 				@mkdir( $this->dir . $d, 0700, true ); // phpcs:ignore
 			}
 		}
-		@ini_set( 'memory_limit', '256M' ); // phpcs:ignore -- the limit WordPress itself allows its administrators.
-		@set_time_limit( 60 ); // phpcs:ignore
+		if ( function_exists( 'ini_set' ) ) { // some hosts switch these two off, and PHP 8 then stops at the first word
+			@ini_set( 'memory_limit', '256M' ); // phpcs:ignore -- the limit WordPress itself allows its administrators.
+		}
+		if ( function_exists( 'set_time_limit' ) ) {
+			@set_time_limit( 60 ); // phpcs:ignore
+		}
 		if ( ! is_file( $this->dir . 'index.php' ) ) {
 			@file_put_contents( $this->dir . 'index.php', "<?php\n// Silence is golden.\n" ); // phpcs:ignore
 			@file_put_contents( $this->dir . '.htaccess', "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder allow,deny\nDeny from all\n</IfModule>\n" ); // phpcs:ignore

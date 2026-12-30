@@ -15,7 +15,7 @@ require_once __DIR__ . '/lib/session.php';
 
 // phpcs:disable WordPress -- WordPress is not loaded here: no nonce, no escaping functions, no translations.
 ( function ( $first ) {
-	@ini_set( 'display_errors', '0' );
+	function_exists( 'ini_set' ) && @ini_set( 'display_errors', '0' );
 	while ( ob_get_level() && @ob_end_clean() ); // nobody rewrites what we say
 	header( 'Cache-Control: no-store' );
 	header( 'X-Robots-Tag: noindex' );
