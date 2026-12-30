@@ -31,6 +31,7 @@ These rules are what makes the tool safe to use on somebody's only website:
 5. **It runs on PHP 7.2 and WordPress 5.6**, and on the newest ones.
 6. **Every sentence exists in English and in French** (`lib/texts.php`), in plain words.
 7. **It follows [WordPress's coding standards](https://developer.wordpress.org/coding-standards/wordpress-coding-standards/php/)**, and the analysis finds nothing.
+8. **A mark that silences the analysis** (`phpcs:ignore`) names the rule and gives the reason. Many older marks do not do that yet.
 
 ## Tests
 
