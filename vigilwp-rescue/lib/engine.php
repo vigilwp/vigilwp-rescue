@@ -18,7 +18,7 @@ class VigilWP_Rescue_Engine {
 
 	use VigilWP_Rescue_Fixes;
 
-	const VERSION = '1.2.3';
+	const VERSION = '1.2.4';
 	const SHUT    = VigilWP_Rescue_Session::SHUT; // first line of our private files: asked for from outside, they answer nothing
 	const PHP     = '/\.(?:php\d?|phtml|phar|pht)$/i';
 	const PACKED  = '/\.(?:log|zip|tar|t?gz|bz2|rar|7z|xz|sql|wpress)$/i'; // backups and journals can quote programs

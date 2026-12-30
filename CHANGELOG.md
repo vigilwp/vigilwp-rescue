@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.4 (2026-12-30)
+
+- Safer: the files of WordPress, of its plugins and of its themes are now compared by their SHA-256 fingerprints. Until now the tool used MD5, an old kind that a very determined person can fool. WordPress.org has no SHA-256 list for WordPress itself, so the tool reads the official package instead: 13 to 27 MB, only the first time. When the connection is too slow for that, it uses the old list and tells you so.
+- Repaired: some hosts switch off `ini_set` or `set_time_limit`. With PHP 8, the tool could not start on their servers.
+- Repaired, on the command line: strange signs in the name of a file are now written out. Before, a name could change what the terminal shows.
+- Works with PHP 8.6 without a warning.
+
 ## 1.2.3 (2026-12-29)
 
 - New: more fake plugins are known by name, also when their folder is called something else: HSEO, WP Security Helper, Advanced LinkFlow, "Woocommerce custom inputs" and others.

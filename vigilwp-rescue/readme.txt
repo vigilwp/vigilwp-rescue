@@ -4,7 +4,7 @@ Tags: malware, hacked, security, hidden admin, cleanup
 Requires at least: 5.6
 Tested up to: 7.2
 Requires PHP: 7.2
-Stable tag: 1.2.3
+Stable tag: 1.2.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -108,6 +108,12 @@ Change your hosting password and your WordPress password, update everything, and
 Yes. The whole tool is free, with no locked button. VigilWP sells monitoring and cleanups done by a person.
 
 == Changelog ==
+
+= 1.2.4 =
+* Safer: the files of WordPress, of its plugins and of its themes are now compared by their SHA-256 fingerprints. Until now the tool used MD5, an old kind that a very determined person can fool. WordPress.org has no SHA-256 list for WordPress itself, so the tool reads the official package instead: 13 to 27 MB, only the first time. When the connection is too slow for that, it uses the old list and tells you so.
+* Repaired: some hosts switch off `ini_set` or `set_time_limit`. With PHP 8, the tool could not start on their servers.
+* Repaired, on the command line: strange signs in the name of a file are now written out. Before, a name could change what the terminal shows.
+* Works with PHP 8.6 without a warning.
 
 = 1.2.3 =
 * New: more fake plugins are known by name, also when their folder is called something else: HSEO, WP Security Helper, Advanced LinkFlow, "Woocommerce custom inputs" and others.
