@@ -1,0 +1,42 @@
+# PHPStan reads the plugin without running it and looks for mistakes. Run it with: bash tests/analyse.sh
+#
+# Every message is an error. The few below are known: each has its reason, its file and its number. A new one stops everything,
+# and so does an old one that is no longer needed.
+includes:
+	- vendor/szepeviktor/phpstan-wordpress/extension.neon
+parameters:
+	level: 5
+	phpVersion:
+		min: 70200
+		max: 80600
+	paths:
+		- vigilwp-rescue
+	ignoreErrors:
+		- # The program stops at its first line when it was not started from a command line, and there $argv always exists.
+			message: '#^Variable \$argv might not be defined\.$#'
+			path: vigilwp-rescue/cli.php
+			count: 2
+		- # Says whether PHP can read a program: the answer is the error that it throws, not what it gives back.
+			message: '#^Call to function token_get_all\(\) on a separate line has no effect\.$#'
+			path: vigilwp-rescue/lib/judge.php
+			count: 1
+		- # PHP 7 could give "false" here, but only after the end of the text, and the loop stops before.
+			message: '#^Binary operation "\^" between \(string\|false\) and non-falsy-string results in an error\.$#'
+			path: vigilwp-rescue/lib/session.php
+			count: 1
+		- # They stand in the wp-config.php of each site.
+			message: '#^Constant DB_(HOST|USER|PASSWORD|NAME) not found\.$#'
+			path: vigilwp-rescue/vigilwp-rescue.php
+			count: 4
+		- # WordPress promises a list. On a hacked site, the tool does not count on it.
+			message: '#^Call to function is_array\(\) with .+ will always evaluate to true\.$#'
+			path: vigilwp-rescue/vigilwp-rescue.php
+			count: 1
+		- # Harmless words too many, to be removed with the next version of the plugin.
+			message: '#^Offset ''eg'' on array.+ in isset\(\) does not exist\.$#'
+			path: vigilwp-rescue/lib/engine.php
+			count: 1
+		- # Only for PHP 8.3 and older, on servers without cURL. To be removed with the next version of the plugin: see tests/known.php.
+			message: '#^Variable \$http_response_header in isset\(\) always exists and is not nullable\.$#'
+			path: vigilwp-rescue/lib/engine.php
+			count: 1

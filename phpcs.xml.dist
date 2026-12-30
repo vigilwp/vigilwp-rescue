@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<!-- PHP_CodeSniffer with WordPress's own rules. Run it with: bash tests/analyse.sh -->
+<ruleset name="VigilWP Rescue">
+	<description>Looks for the usual security holes of WordPress plugins (unsafe output, unchecked input, missing nonces, unsafe database questions) and for dangerous or outdated PHP.</description>
+	<file>vigilwp-rescue</file>
+	<arg name="extensions" value="php"/>
+	<arg name="colors"/>
+	<arg value="sp"/>
+	<config name="minimum_wp_version" value="5.6"/>
+
+	<rule ref="WordPress.Security"/>
+	<rule ref="WordPress.DB.PreparedSQL"/>
+	<rule ref="WordPress.DB.PreparedSQLPlaceholders"/>
+	<rule ref="WordPress.PHP">
+		<exclude name="WordPress.PHP.POSIXFunctions"/> <!-- its authors have given it up -->
+		<exclude name="WordPress.PHP.YodaConditions"/> <!-- a matter of taste, not of safety -->
+	</rule>
+	<rule ref="Generic.PHP.DeprecatedFunctions"/>
+	<rule ref="Generic.PHP.ForbiddenFunctions"/>
+	<rule ref="Generic.PHP.BacktickOperator"/>
+	<rule ref="Generic.CodeAnalysis.UnconditionalIfStatement"/>
+	<rule ref="Generic.CodeAnalysis.JumbledIncrementer"/>
+	<rule ref="Generic.CodeAnalysis.EmptyPHPStatement"/>
+
+	<!-- The command line writes to a terminal, not into a web page: WordPress's functions for web pages do not fit there. -->
+	<rule ref="WordPress.Security.EscapeOutput.OutputNotEscaped">
+		<exclude-pattern>/cli\.php$</exclude-pattern>
+	</rule>
+</ruleset>
