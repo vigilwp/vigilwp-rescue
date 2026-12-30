@@ -11,17 +11,15 @@ function check( $what, $good, $more = '' ) {
 	echo $good ? 'ok     ' : 'WRONG  ', $what, $good || '' === $more ? '' : "\n         " . $more, "\n";
 }
 
-$known = include __DIR__ . '/known.php';
-$bad   = array();
-$n     = 0;
+$bad = array();
+$n   = 0;
 foreach ( array( '/w', '/t' ) as $top ) {
 	foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $top, FilesystemIterator::SKIP_DOTS ) ) as $f ) {
 		if ( preg_match( '/\.php$/', $f->getFilename() ) ) {
 			$n++;
 			$out = array();
 			exec( escapeshellarg( PHP_BINARY ) . ' -d error_reporting=-1 -d display_errors=1 -d log_errors=0 -l ' . escapeshellarg( $f->getPathname() ) . ' 2>&1', $out, $x );
-			$out = preg_replace( $known, '', trim( implode( ' ', $out ) ), 1, $k );
-			echo $k ? "known  a line in lib/engine.php that PHP 8.6 does not like any more, but still reads\n" : '';
+			$out = trim( implode( ' ', $out ) );
 			if ( $x || 0 !== strpos( $out, 'No syntax errors detected' ) ) { // also the warnings of a newer PHP
 				$bad[] = $out;
 			}

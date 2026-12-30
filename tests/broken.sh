@@ -33,7 +33,7 @@ try() { # number, file, what is broken, the test that must notice it, the broken
   local p=sqlite
   [ "$2" = lib/config.php ] && p=code
   if PLUGIN="$work/$1" bash "$here/run.sh" $p > "$work/$1.log" 2>&1 || ! grep -qF "WRONG  $4" "$work/$1.log"; then
-    { echo "WRONG  not noticed as it should be: a tool that $3"; grep -E '^(WRONG|known)' "$work/$1.log"; } > "$work/$1.bad"
+    { echo "WRONG  not noticed as it should be: a tool that $3"; grep '^WRONG' "$work/$1.log"; } > "$work/$1.bad"
   else
     printf 'ok     noticed: a tool that %s\n         by: %s\n' "$3" "$4"
   fi

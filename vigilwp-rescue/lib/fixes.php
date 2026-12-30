@@ -147,7 +147,7 @@ trait VigilWP_Rescue_Fixes {
 			$md5  = isset( $sums[ $f['n'] ] ) ? array( $sums[ $f['n'] ] ) : array();
 		} elseif ( 'plugin' === $x['from'] ) {
 			$sums = json_decode( (string) $this->get( $this->sums_url( $x['slug'], $x['version'] ) ), true );
-			$md5  = isset( $sums['files'][ $x['in'] ] ) ? (array) $sums['files'][ $x['in'] ]['md5'] : array();
+			$md5  = isset( $sums['files'][ $x['in'] ] ) ? self::prints( $sums['files'][ $x['in'] ] ) : array();
 		} else {
 			$z    = $this->zip( $this->theme_url( $x['slug'], $x['version'] ) );
 			$good = $z ? $z->getFromName( $x['slug'] . '/' . $x['in'] ) : false;

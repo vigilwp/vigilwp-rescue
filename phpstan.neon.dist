@@ -32,11 +32,3 @@ parameters:
 			message: '#^Call to function is_array\(\) with .+ will always evaluate to true\.$#'
 			path: vigilwp-rescue/vigilwp-rescue.php
 			count: 1
-		- # Harmless words too many, to be removed with the next version of the plugin.
-			message: '#^Offset ''eg'' on array.+ in isset\(\) does not exist\.$#'
-			path: vigilwp-rescue/lib/engine.php
-			count: 1
-		- # Only for PHP 8.3 and older, on servers without cURL. To be removed with the next version of the plugin: see tests/known.php.
-			message: '#^Variable \$http_response_header in isset\(\) always exists and is not nullable\.$#'
-			path: vigilwp-rescue/lib/engine.php
-			count: 1

@@ -608,9 +608,9 @@ class VigilWP_Rescue_Engine {
 				$here = false === $info ? 'offline' : ( $info && preg_match( '/"slug":"/', $info ) ? 'other_version' : 'unknown' );
 			}
 			foreach ( $sums && ! empty( $this->state['twins'] ) ? $sums : array() as $in => $x ) {
-				foreach ( preg_match( self::PHP, $in ) ? (array) $x['md5'] : array() as $md5 ) {
-					if ( isset( $this->state['twins'][ 'm' . $md5 ] ) ) {
-						$this->state['twins'][ 'm' . $md5 ] = 1; // the plugin itself put this copy there
+				foreach ( preg_match( self::PHP, $in ) ? self::prints( $x ) : array() as $print ) {
+					if ( isset( $this->state['twins'][ 'm' . $print ] ) ) {
+						$this->state['twins'][ 'm' . $print ] = 1; // the plugin itself put this copy there
 					}
 				}
 			}
@@ -651,10 +651,10 @@ class VigilWP_Rescue_Engine {
 			if ( $sums ) {
 				if ( isset( $sums[ $in ] ) ) {
 					$this->count( 'compared' );
-					if ( ! preg_match( '/\.(?:php\d?|js|phtml)$/i', $base ) || in_array( md5_file( $file ), array_map( 'strval', (array) $sums[ $in ]['md5'] ), true ) ) {
+					if ( ! preg_match( '/\.(?:php\d?|js|phtml)$/i', $base ) || self::official( $file, self::prints( $sums[ $in ] ), true ) ) {
 						return;
 					}
-					$this->look_changed( 'plugins', $file, array( 'from' => 'plugin', 'slug' => $name, 'version' => $p['h']['version'], 'in' => $in ), $sums[ $in ]['md5'] );
+					$this->look_changed( 'plugins', $file, array( 'from' => 'plugin', 'slug' => $name, 'version' => $p['h']['version'], 'in' => $in ), self::prints( $sums[ $in ] ) );
 					return;
 				}
 				if ( ! $php && ! $this->carries_php( $file ) ) {
@@ -804,10 +804,10 @@ class VigilWP_Rescue_Engine {
 				$good = $zip->getFromName( $name . '/' . $in );
 				if ( false !== $good ) {
 					$this->count( 'compared' );
-					$md5 = (string) @md5_file( $file ); // phpcs:ignore
 					$sum = $this->core(); // the themes that come with WordPress are on its own list
-					if ( md5( $good ) !== $md5 && ! ( isset( $sum[ 'wp-content/themes/' . $name . '/' . $in ] ) && $sum[ 'wp-content/themes/' . $name . '/' . $in ] === $md5 ) ) {
-						$this->look_changed( 'themes', $file, array( 'from' => 'theme', 'slug' => $name, 'version' => $ver, 'in' => $in, 'title' => $title ), md5( $good ), $good );
+					$sum = isset( $sum[ 'wp-content/themes/' . $name . '/' . $in ] ) ? array( $sum[ 'wp-content/themes/' . $name . '/' . $in ] ) : array();
+					if ( ! self::official( $file, array_merge( array( hash( 'sha256', $good ) ), $sum ), true ) ) {
+						$this->look_changed( 'themes', $file, array( 'from' => 'theme', 'slug' => $name, 'version' => $ver, 'in' => $in, 'title' => $title ), array(), $good );
 					}
 					return;
 				}
@@ -966,7 +966,7 @@ class VigilWP_Rescue_Engine {
 	/** Remembers a calm program that nobody can place yet: it may be the exact copy of a file of an official plugin. */
 	private function twin( $code, $score ) {
 		if ( $score < VigilWP_Rescue_Judge::ASK ) {
-			$this->state['twins'][ 'm' . md5( $code ) ] = 0;
+			$this->state['twins'][ 'm' . hash( 'sha256', $code ) ] = 0;
 		}
 	}
 
@@ -1022,7 +1022,7 @@ class VigilWP_Rescue_Engine {
 		if ( $ok ) {
 			$found = array();
 			foreach ( $this->state['found'] as $f ) {
-				if ( 'alone' !== $f['a'] || 'file' !== $f['k'] || ! isset( $ok[ 'm' . md5( $this->read( $this->abs( $f['n'] ) ) ) ] ) ) {
+				if ( 'alone' !== $f['a'] || 'file' !== $f['k'] || ! isset( $ok[ 'm' . hash( 'sha256', $this->read( $this->abs( $f['n'] ) ) ) ] ) ) {
 					$found[] = $f;
 				}
 			}
@@ -1301,9 +1301,9 @@ class VigilWP_Rescue_Engine {
 	/* ------------------------------------------------------------------ how it reads things */
 
 	/** A changed file: judge only what was added to the original. */
-	private function look_changed( $area, $file, $x, $md5, $good = null ) {
+	private function look_changed( $area, $file, $x, array $prints, $good = null ) {
 		$code = $this->read( $file, 16777216 );
-		$good = null === $good ? $this->original( $x, (array) $md5 ) : $good;
+		$good = null === $good ? $this->original( $x, $prints ) : $good;
 		$why  = array();
 		if ( null === $good ) {
 			list( $score, $why ) = preg_match( '/\.js$/i', $file ) ? VigilWP_Rescue_Judge::script( $code ) : VigilWP_Rescue_Judge::code( $code );
@@ -1556,7 +1556,7 @@ class VigilWP_Rescue_Engine {
 
 	private function facts( $path, $code = null ) {
 		$x = array( 'size' => (int) @filesize( $path ), 'time' => (int) @filemtime( $path ) ); // phpcs:ignore
-		if ( null !== $code && ! isset( $x['eg'] ) ) {
+		if ( null !== $code ) {
 			$x['eg'] = substr( preg_replace( '/\s+/', ' ', $code ), 0, 300 );
 		}
 		return $x;
@@ -1786,10 +1786,26 @@ class VigilWP_Rescue_Engine {
 		return true === $z->open( $this->cached( $url ) ) ? $z : null;
 	}
 
+	/** The official fingerprints of a plugin's file: SHA-256. MD5 only if WordPress.org gave nothing better. */
+	private static function prints( array $x ) {
+		return array_map( 'strval', array_values( (array) ( empty( $x['sha256'] ) ? $x['md5'] : $x['sha256'] ) ) );
+	}
+
+	/** Does a text, or a file, have one of these fingerprints? For WordPress itself, WordPress.org only gives MD5: see SECURITY.md. */
+	private static function official( $what, array $prints, $file = false ) {
+		foreach ( $prints as $p ) {
+			$how = 64 === strlen( $p ) ? 'sha256' : 'md5';
+			if ( '' !== $p && hash_equals( $p, (string) ( $file ? @hash_file( $how, $what ) : hash( $how, $what ) ) ) ) { // phpcs:ignore
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** The official original of a file, only if its fingerprint is right. */
-	private function original( $x, array $md5 ) {
-		$ok = function ( $s ) use ( $md5 ) {
-			return is_string( $s ) && '' !== $s && in_array( md5( $s ), array_map( 'strval', $md5 ), true );
+	private function original( $x, array $prints ) {
+		$ok = function ( $s ) use ( $prints ) {
+			return is_string( $s ) && '' !== $s && self::official( $s, $prints );
 		};
 		$path = implode( '/', array_map( 'rawurlencode', explode( '/', $x['in'] ) ) );
 		if ( 'plugin' === $x['from'] ) {
@@ -1870,8 +1886,9 @@ class VigilWP_Rescue_Engine {
 				continue;
 			}
 			foreach ( $group as $u ) {
-				$s         = @file_get_contents( $u, false, stream_context_create( array( 'http' => array( 'timeout' => 30, 'ignore_errors' => true, 'user_agent' => 'VigilWP-Rescue/' . self::VERSION ) ) ) ); // phpcs:ignore
-				$head      = function_exists( 'http_get_last_response_headers' ) ? http_get_last_response_headers() : ( isset( $http_response_header ) ? $http_response_header : array() );
+				$h         = @fopen( $u, 'r', false, stream_context_create( array( 'http' => array( 'timeout' => 30, 'ignore_errors' => true, 'user_agent' => 'VigilWP-Rescue/' . self::VERSION ) ) ) ); // phpcs:ignore
+				$s         = $h ? stream_get_contents( $h ) : false;
+				$head      = $h ? (array) stream_get_meta_data( $h )['wrapper_data'] : array();
 				$code      = $head && preg_match_all( '/^HTTP\/\S+\s+(\d{3})/m', implode( "\n", $head ), $m ) ? (int) end( $m[1] ) : 0;
 				$out[ $u ] = $this->keep( $u, $code, $s );
 			}

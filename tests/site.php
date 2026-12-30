@@ -344,11 +344,7 @@ $d = array_filter( differences( $healthy, picture() ), function ( $name ) { // W
 	return ! in_array( $name, array( 'table wp_options', $GLOBALS['changed'], $GLOBALS['stranger'], 'wp-content/plugins/akismet/akismet.php' ), true );
 } );
 check( 'everything put back: also the old keys', ! $r['failed'] && ! $d && file_get_contents( SITE . '/wp-config.php' ) === $conf, words( $d ) );
-$said = trim( preg_replace( include __DIR__ . '/known.php', '', $said, -1, $n ) );
-if ( $n ) {
-	say( 'known  a line in lib/engine.php that PHP 8.6 does not like any more, but still reads' );
-}
-check( 'no other warning from PHP on the way', '' === $said, substr( $said, 0, 600 ) );
+check( 'no warning from PHP on the way', '' === trim( $said ), substr( $said, 0, 600 ) );
 
 say( $wrong ? "$wrong WRONG" : 'everything is right' );
 if ( 'prepare' === $argv[1] && ! $wrong ) {
