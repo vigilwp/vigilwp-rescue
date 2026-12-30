@@ -12,6 +12,7 @@
 require_once __DIR__ . '/judge.php';
 require_once __DIR__ . '/fixes.php';
 require_once __DIR__ . '/session.php';
+require_once __DIR__ . '/package.php';
 
 class VigilWP_Rescue_Engine {
 
@@ -40,6 +41,8 @@ class VigilWP_Rescue_Engine {
 	private $t0;
 	private $budget = 5;
 	private $now    = '';
+	private $core;
+	private $package;
 
 	/**
 	 * @param array  $env What the engine needs to know about the site.
@@ -100,7 +103,7 @@ class VigilWP_Rescue_Engine {
 	public function step( $job, $seconds = 5 ) {
 		$this->budget = $seconds;
 		$tasks        = array(
-			'scan'  => array( 'start', 'people', 'root', 'config', 'alone', 'core', 'strays', 'plugins', 'themes', 'uploads', 'folders', 'pages', 'settings', 'end' ),
+			'scan'  => array( 'start', 'people', 'package', 'root', 'config', 'alone', 'core', 'strays', 'plugins', 'themes', 'uploads', 'folders', 'pages', 'settings', 'end' ),
 			'clean' => array( 'start', 'each', 'after', 'end' ),
 			'locks' => array( 'start', 'keys', 'people', 'end' ),
 			'undo'  => array( 'start', 'each', 'end' ),
@@ -154,11 +157,13 @@ class VigilWP_Rescue_Engine {
 	public function report() {
 		$s    = $this->state;
 		$done = empty( $s['todo'] );
+		$some = ! $done && isset( $s['cur']['share'] ) ? $s['cur']['share'] : 0; // how much of a long reading is behind us
 		return array(
 			'job'    => isset( $s['job'] ) ? $s['job'] : '',
 			'done'   => $done,
 			'at'     => $done ? '' : $s['todo'][0],
-			'part'   => isset( $s['all'] ) ? round( ( $s['all'] - count( $s['todo'] ) ) / $s['all'], 2 ) : 0,
+			'part'   => isset( $s['all'] ) ? round( ( $s['all'] - count( $s['todo'] ) + $some ) / $s['all'], 2 ) : 0,
+			'share'  => $some,
 			'took'   => round( isset( $s['took'] ) ? $s['took'] : 0, 1 ),
 			'spent'  => max( 0.1, round( isset( $s['spent'] ) ? $s['spent'] : 0, 1 ) ),
 			'locked' => ! empty( $s['locked'] ),
@@ -479,6 +484,9 @@ class VigilWP_Rescue_Engine {
 			$this->note( 'no_core_list' );
 			return true;
 		}
+		if ( ! $this->package() ) { // a difference is still a proof, but "the same" is less sure
+			$this->note( 'old_list' );
+		}
 		$names = array_keys( $sums );
 		for ( $i = isset( $this->state['cur']['i'] ) ? $this->state['cur']['i'] : 0, $n = count( $names ); $i < $n; $i++ ) {
 			if ( 0 === $i % 40 && $this->left() <= 0 ) {
@@ -491,7 +499,7 @@ class VigilWP_Rescue_Engine {
 			}
 			$this->count( 'files' );
 			$this->count( 'compared' );
-			if ( @md5_file( $this->root . $rel ) !== $sums[ $rel ] && ! preg_match( '/^(?:readme\.html|license\.txt|licence\.txt|wp-config-sample\.php)$/', $rel ) ) { // phpcs:ignore
+			if ( ! self::official( $this->root . $rel, array( $sums[ $rel ] ), true ) && ! preg_match( '/^(?:readme\.html|license\.txt|licence\.txt|wp-config-sample\.php)$/', $rel ) ) { // phpcs:ignore
 				$this->find( 'core', 'original', 2, $rel, array( 'core_changed' ), array( 'from' => 'core' ) + $this->facts( $this->root . $rel ) );
 			}
 		}
@@ -1753,25 +1761,128 @@ class VigilWP_Rescue_Engine {
 		);
 	}
 
-	/** The official list of WordPress files, with the fingerprint of each. */
+	/** The official list of WordPress files, with the fingerprint of each: SHA-256 from the package, or else WordPress.org's own list, which only has MD5. */
 	private function core() {
-		static $sums = array();
-		if ( isset( $sums[ $this->root ] ) ) {
-			return $sums[ $this->root ];
-		}
-		list( $v, $locale )   = $this->wp_version();
-		$sums[ $this->root ] = array();
-		$this->state['count']['version'] = $v;
-		foreach ( array_unique( array( $locale, 'en_US' ) ) as $l ) {
-			$r = '' === $v ? null : json_decode( (string) $this->get( 'https://api.wordpress.org/core/checksums/1.0/?version=' . rawurlencode( $v ) . '&locale=' . rawurlencode( $l ) ), true );
-			$r = isset( $r['checksums'] ) && is_array( $r['checksums'] ) ? $r['checksums'] : null;
-			$r = $r && isset( $r[ $v ] ) && is_array( $r[ $v ] ) ? $r[ $v ] : $r;
-			if ( $r ) {
-				$sums[ $this->root ] = $r;
-				break;
+		if ( null === $this->core ) {
+			list( $v, $locale )              = $this->wp_version();
+			$this->state['count']['version'] = $v;
+			$this->core                      = array();
+			foreach ( $this->package() as $name => $x ) {
+				$this->core[ substr( $name, 10 ) ] = $x[0]; // without "wordpress/"
+			}
+			foreach ( $this->core ? array() : array_unique( array( $locale, 'en_US' ) ) as $l ) {
+				$this->core = $this->core ? $this->core : (array) $this->old_list( $v, $l );
 			}
 		}
-		return $sums[ $this->root ];
+		return $this->core;
+	}
+
+	/** WordPress.org's list of WordPress's files: names and MD5. Empty when it has none for this version and language, null when it does not answer. */
+	private function old_list( $v, $locale ) {
+		$r = '' === $v ? null : json_decode( (string) $this->get( 'https://api.wordpress.org/core/checksums/1.0/?version=' . rawurlencode( $v ) . '&locale=' . rawurlencode( $locale ) ), true );
+		if ( ! is_array( $r ) ) {
+			return null;
+		}
+		$r = isset( $r['checksums'] ) && is_array( $r['checksums'] ) ? $r['checksums'] : array();
+		return isset( $r[ $v ] ) && is_array( $r[ $v ] ) ? $r[ $v ] : $r;
+	}
+
+	private function package_url( $v, $locale ) {
+		return 'https://downloads.wordpress.org/release/' . ( 'en_US' === $locale ? '' : rawurlencode( $locale ) . '/' ) . 'wordpress-' . rawurlencode( $v ) . '.zip';
+	}
+
+	/** What was read from the official package of this WordPress. Empty when it could not be read. */
+	private function package() {
+		if ( null === $this->package ) {
+			$this->package      = array();
+			list( $v, $locale ) = $this->wp_version();
+			foreach ( '' === $v ? array() : array_unique( array( $locale, 'en_US' ) ) as $l ) {
+				$f = $this->cached( $this->package_url( $v, $l ) . '#sha256' );
+				$r = is_file( $f ) ? json_decode( (string) file_get_contents( $f ), true ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a file of ours, without WordPress.
+				if ( is_array( $r ) && $r && ( $l === $locale || array() === $this->old_list( $v, $locale ) ) ) { // the English files only count when WordPress.org has none in this language
+					$this->package = $r;
+					break;
+				}
+			}
+		}
+		return $this->package;
+	}
+
+	/**
+	 * Reads WordPress's official package and makes the fingerprint of every file in it. This is the one long download of a
+	 * look (13 to 27 MB), so it goes on where it stopped, and gives up when the connection would need more than three minutes.
+	 */
+	private function scan_package() {
+		$c                  = &$this->state['cur'];
+		list( $v, $locale ) = $this->wp_version();
+		if ( ! isset( $c['url'] ) ) {
+			$demo = function_exists( 'php_uname' ) && 'Emscripten' === php_uname( 's' ); // WordPress's demo inside a browser can't ask for a part, and somebody's phone would load all 44 MB
+			if ( '' === $v || $demo || $this->package() || ! function_exists( 'inflate_init' ) ) {
+				return true;
+			}
+			$c = array( 'url' => $this->package_url( $v, $locale ), 'bad' => 0, 'read' => 0, 'spent' => 0, 'share' => 0 );
+			$this->save( 'package', array() );
+		}
+		$tried = array_filter( $this->load( 'tried' ), function ( $at ) {
+			return $at > time() - 600;
+		} );
+		$this->save( 'tried', array_merge( $tried, array( time() ) ) );
+		$p    = new VigilWP_Rescue_Package( $this->load( 'package' ) );
+		$stop = count( $tried ) > 1; // twice, this server stopped the program in the middle of a step: then without the package
+		$slow = function () use ( &$c, &$t, &$p ) { // more than three minutes, at the speed so far?
+			$spent = $c['spent'] + microtime( true ) - $t;
+			return $spent > 6 && $spent + $p->left() * $spent / max( 1, $c['read'] ) > 180;
+		};
+		while ( ! $stop && $this->left() > 0 ) {
+			$t     = microtime( true );
+			$n     = $c['read'];
+			$whole = $this->part( $c['url'], $p->next(), function ( $d, $whole ) use ( &$c, &$p, $slow ) {
+				$c['read'] += strlen( $d );
+				return $p->feed( $d, $whole ) && $this->left() > 0 && ! $slow();
+			} );
+			if ( null === $whole && $c['url'] !== $this->package_url( $v, 'en_US' ) && array() === $this->old_list( $v, $locale ) ) { // WordPress.org does not know this language: then the site has the English files
+				$c['url'] = $this->package_url( $v, 'en_US' );
+				continue;
+			}
+			$n    = $n < $c['read'];
+			$stop = null === $whole || $slow();
+			if ( $p->broken ) { // damaged on the way, or replaced meanwhile: once more from the beginning, but only once
+				$c['bad'] += 2;
+				$p         = new VigilWP_Rescue_Package();
+			}
+			$c['bad']            += $n ? 0 : 1;
+			$c['spent']          += microtime( true ) - $t;
+			$c['share']           = round( $c['read'] / max( 1, $c['read'] + $p->left() ), 2 );
+			$this->state['down'] = $n || null === $whole ? 0 : ( isset( $this->state['down'] ) ? $this->state['down'] : 0 ) + 1;
+			if ( ! $p->next() ) {
+				$f = $this->cached( $c['url'] . '#sha256' );
+				$x = $f . '.' . bin2hex( random_bytes( 4 ) ); // several sites may share this folder
+				@file_put_contents( $x, json_encode( $p->result() ) ) && @rename( $x, $f ) || @unlink( $x ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions -- on a full disk the old list helps out.
+				$this->package = $p->result();
+				$this->core    = null;
+				$stop          = true;
+			}
+			$stop = $stop || $c['bad'] >= 3 || ! $c['read'] && $c['bad'] >= 2;
+		}
+		$this->save( 'tried', array() );
+		$this->save( 'package', $stop ? array() : $p->export() );
+		return $stop;
+	}
+
+	/** One file out of the official package. */
+	private function from_package( $name ) {
+		$all  = $this->package();
+		$name = 'wordpress/' . $name;
+		if ( isset( $all[ $name ] ) ) {
+			list( $v, $locale ) = $this->wp_version();
+			foreach ( array_unique( array( $locale, 'en_US' ) ) as $l ) {
+				$p = VigilWP_Rescue_Package::one( $name, $all[ $name ] );
+				if ( null !== $this->part( $this->package_url( $v, $l ), $p->next(), array( $p, 'feed' ) ) ) {
+					return $p->text;
+				}
+			}
+		}
+		return null;
 	}
 
 	private function sums_url( $slug, $version ) {
@@ -1795,7 +1906,7 @@ class VigilWP_Rescue_Engine {
 		return array_map( 'strval', array_values( (array) ( empty( $x['sha256'] ) ? $x['md5'] : $x['sha256'] ) ) );
 	}
 
-	/** Does a text, or a file, have one of these fingerprints? For WordPress itself, WordPress.org only gives MD5: see SECURITY.md. */
+	/** Does a text, or a file, have one of these fingerprints? MD5 only counts when WordPress.org gave nothing better that day: see SECURITY.md. */
 	private static function official( $what, array $prints, $file = false ) {
 		foreach ( $prints as $p ) {
 			$how = 64 === strlen( $p ) ? 'sha256' : 'md5';
@@ -1834,7 +1945,11 @@ class VigilWP_Rescue_Engine {
 		if ( $ok( $s ) ) {
 			return $s;
 		}
-		$z = $this->zip( 'en_US' === $locale ? 'https://downloads.wordpress.org/release/wordpress-' . $v . '.zip' : 'https://downloads.wordpress.org/release/' . $locale . '/wordpress-' . $v . '.zip' );
+		$s = $this->from_package( $x['in'] );
+		if ( $ok( $s ) ) {
+			return $s;
+		}
+		$z = $this->package() ? null : $this->zip( $this->package_url( $v, $locale ) );
 		$s = $z ? $z->getFromName( 'wordpress/' . $x['in'] ) : null;
 		return $ok( $s ) ? $s : null;
 	}
@@ -1856,7 +1971,6 @@ class VigilWP_Rescue_Engine {
 
 	private function fetch( array $urls ) {
 		$out = array();
-		$ca  = $this->root . 'wp-includes/certificates/ca-bundle.crt';
 		foreach ( array_chunk( $urls, 8 ) as $group ) {
 			$down = isset( $this->state['down'] ) ? $this->state['down'] : 0;
 			if ( $down >= 3 ) { // nobody answers today: not another minute of waiting
@@ -1868,11 +1982,7 @@ class VigilWP_Rescue_Engine {
 				$all = curl_multi_init(); // phpcs:disable WordPress.WP.AlternativeFunctions
 				$h   = array();
 				foreach ( $group as $u ) {
-					$c = curl_init( $u );
-					curl_setopt_array( $c, array( CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 40, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 3, CURLOPT_USERAGENT => 'VigilWP-Rescue/' . self::VERSION, CURLOPT_ENCODING => '' ) );
-					if ( ! ini_get( 'curl.cainfo' ) && ! ini_get( 'openssl.cafile' ) && is_file( $ca ) ) {
-						curl_setopt( $c, CURLOPT_CAINFO, $ca );
-					}
+					$c = $this->curl( $u, array( CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 40, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 3, CURLOPT_ENCODING => '' ) );
 					curl_multi_add_handle( $all, $c );
 					$h[ $u ] = $c;
 				}
@@ -1898,6 +2008,58 @@ class VigilWP_Rescue_Engine {
 			}
 		}
 		return $out;
+	}
+
+	private function curl( $url, array $more ) {
+		$ca = $this->root . 'wp-includes/certificates/ca-bundle.crt';
+		$c  = curl_init( $url ); // phpcs:disable WordPress.WP.AlternativeFunctions -- WordPress is not loaded here.
+		curl_setopt_array( $c, $more + array( CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_USERAGENT => 'VigilWP-Rescue/' . self::VERSION ) );
+		if ( ! ini_get( 'curl.cainfo' ) && ! ini_get( 'openssl.cafile' ) && is_file( $ca ) ) {
+			curl_setopt( $c, CURLOPT_CAINFO, $ca );
+		} // phpcs:enable
+		return $c;
+	}
+
+	/**
+	 * Reads a part of an official address and hands it over as it arrives. What has arrived counts, even when the
+	 * connection breaks or $eat has had enough.
+	 *
+	 * @param string   $range As in HTTP: "0-99", "100-" or "-50" for the end.
+	 * @param callable $eat   Gets every piece, and the size of the whole. Answers false when it wants no more.
+	 * @return int|null|false The size of the whole. null: it does not exist. false: no answer, or a server that only gives everything.
+	 */
+	private function part( $url, $range, $eat ) {
+		$code  = 0;
+		$whole = 0;
+		$head  = function ( $line ) use ( &$code, &$whole, $range ) {
+			if ( preg_match( '/^HTTP\/\S+\s+(\d{3})/', $line, $m ) ) {
+				$code  = (int) $m[1];
+				$whole = 0;
+			} elseif ( preg_match( '/^Content-Range:\s*bytes\s+(\d+)-\d+\/(\d+)/i', $line, $m ) && ( '-' === $range[0] || (int) $range === (int) $m[1] ) ) {
+				$whole = (int) $m[2];
+			}
+		};
+		if ( function_exists( 'curl_init' ) ) {
+			$c = $this->curl( $url, array(
+				CURLOPT_RANGE           => $range,
+				CURLOPT_TIMEOUT         => 12 + (int) max( 0, $this->left() ),
+				CURLOPT_LOW_SPEED_LIMIT => 1000, // ten seconds with next to nothing: that is no connection
+				CURLOPT_LOW_SPEED_TIME  => 10,
+				CURLOPT_HEADERFUNCTION  => function ( $c, $line ) use ( $head ) {
+					$head( $line );
+					return strlen( $line );
+				},
+				CURLOPT_WRITEFUNCTION   => function ( $c, $d ) use ( &$code, &$whole, $eat ) {
+					return 206 === $code && $whole && $eat( $d, $whole ) ? strlen( $d ) : 0; // 0 hangs up
+				},
+			) );
+			curl_exec( $c ); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_exec
+		} else {
+			$h = @fopen( $url, 'r', false, stream_context_create( array( 'http' => array( 'timeout' => 10, 'ignore_errors' => true, 'user_agent' => 'VigilWP-Rescue/' . self::VERSION, 'header' => "Range: bytes=$range\r\n" ) ) ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions -- no connection is an answer too.
+			array_map( $head, $h ? (array) stream_get_meta_data( $h )['wrapper_data'] : array() );
+			while ( $h && 206 === $code && $whole && '' !== ( $d = (string) fread( $h, 32768 ) ) && $eat( $d, $whole ) ); // phpcs:ignore
+		}
+		return 404 === $code || 410 === $code ? null : ( 206 === $code && $whole ? $whole : false );
 	}
 
 	private function keep( $url, $code, $body ) {
@@ -1994,7 +2156,7 @@ class VigilWP_Rescue_Engine {
 			return false;
 		}
 		$d    = $this->env['db'];
-		$host = $d['host'];
+		$host = (string) $d['host'];
 		$port = null;
 		$sock = null;
 		if ( preg_match( '/^([^:]*):(\/.+)$/', $host, $m ) ) {

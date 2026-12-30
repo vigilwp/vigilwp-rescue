@@ -2,12 +2,13 @@
 /**
  * Ways to break the tool on purpose. tests/broken.sh breaks a copy in each of these ways, and the tests must notice every one.
  *
- * name => file, the words that are there (exactly once), the words that replace them, and the test that must notice it
+ * name => file, the words that are there (exactly once), the words that replace them, the test that must notice it, and its part of
+ * run.sh (sqlite when none is named)
  */
 return array(
 	'does not see a changed file' => array(
 		'lib/engine.php',
-		'@md5_file( $this->root . $rel ) !== $sums[ $rel ] &&', 'false &&',
+		'! self::official( $this->root . $rel, array( $sums[ $rel ] ), true ) &&', 'false &&',
 		'one changed line and one strange file: both are found',
 	),
 	'does not see a file that WordPress never had' => array(
@@ -17,7 +18,7 @@ return array(
 	),
 	'accuses honest files' => array(
 		'lib/engine.php',
-		'@md5_file( $this->root . $rel ) !== $sums[ $rel ] &&', '1 === strlen( $rel ) % 7 &&',
+		'! self::official( $this->root . $rel, array( $sums[ $rel ] ), true ) &&', '1 === strlen( $rel ) % 7 &&',
 		'a healthy site: 0 certain',
 	),
 	'calls a guess a certainty' => array(
@@ -58,11 +59,36 @@ return array(
 	'needs a PHP that old servers do not have' => array(
 		'lib/config.php',
 		'function vigilwp_rescue_config( $path, $root = \'\' ) {', 'function vigilwp_rescue_config( $path, $root = \'\' ) { $new = fn() => 1;',
-		'PHP 7.2',
+		'PHP 7.2', 'code',
 	),
 	'lets a file name play with the terminal' => array(
 		'cli.php',
 		"str_pad( \$f['a'] . '/' . \$f['k'], 20 ) . \$plain( \$f['n'] )", "str_pad( \$f['a'] . '/' . \$f['k'], 20 ) . \$f['n']",
 		'strange signs in the name of a file are written out',
+	),
+	'only looks at the old list of WordPress' => array(
+		'lib/engine.php',
+		'foreach ( $this->package() as $name => $x ) {', 'foreach ( array() as $name => $x ) {',
+		'a good connection: SHA-256 finds the changed file that MD5 calls the same', 'connection',
+	),
+	'believes a damaged package' => array(
+		'lib/package.php',
+		'if ( $got !== $size || hash_final( $crc ) !== $check ) {', 'if ( false ) {',
+		'1500 damaged packages: refused or right, never wrong', 'connection',
+	),
+	'does not say that it could only use the old list' => array(
+		'lib/engine.php',
+		"\$this->note( 'old_list' );", '',
+		'no package: the older list helps out, and it says so', 'connection',
+	),
+	'compares a French site with the English files' => array(
+		'lib/engine.php',
+		'( $l === $locale || array() === $this->old_list( $v, $locale ) )', 'true',
+		'a site in another language is never compared with the English files', 'connection',
+	),
+	'begins the package again at every step' => array(
+		'lib/engine.php',
+		"\$this->save( 'package', \$stop ? array() : \$p->export() );", "\$this->save( 'package', array() );",
+		'slow, and in short steps with 40 MB, as in a browser', 'connection',
 	),
 );

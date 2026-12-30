@@ -42,7 +42,7 @@ You need [Docker](https://docs.docker.com/get-docker/) and a bash shell (on Wind
 ```sh
 bash tests/run.sh        # about a minute: the tests
 bash tests/analyse.sh    # less than a minute: two programs read the code for mistakes
-bash tests/broken.sh     # about a minute: breaks the tool on purpose, and checks that the tests notice
+bash tests/broken.sh     # a few minutes: breaks the tool on purpose, and checks that the tests notice
 ```
 
 With PHP and [Composer](https://getcomposer.org), `composer install` and then `composer test` and `composer analyse` do the same.
@@ -52,6 +52,7 @@ With PHP and [Composer](https://getcomposer.org), `composer install` and then `c
 | `tests/run.sh` | Starts everything. Its first lines explain how to run only one part |
 | `tests/code.php` | PHP 7.2 and PHP 8.6 can read every program, the version is the same everywhere, every sentence exists in both languages |
 | `tests/site.php` | Installs a real WordPress (5.6 and 7.2, with MariaDB and with SQLite), changes it in harmless ways, and checks what the tool sees, repairs and puts back, file by file and row by row |
+| `tests/connection.php` | A small server answers in the name of WordPress.org: it is slow, breaks off, sends damaged bytes or never answers. The tool must go on, or say what it could not do |
 | `tests/broken.php` | The ways in which `tests/broken.sh` breaks the tool, and the test that must notice each one |
 | `phpstan.neon.dist`, `phpcs.xml.dist` | What the analysis looks for, and the few known messages, each with its reason |
 

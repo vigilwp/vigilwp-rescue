@@ -66,7 +66,7 @@
 		show([el('h1', { text: title }), p(sub, 'soft'), el('div', { cls: 'bar' }, [bar]), line, nums]);
 		return function (r) {
 			bar.style.width = Math.max(3, Math.round(r.part * 100)) + '%';
-			line.textContent = T.steps[r.at] || '';
+			line.textContent = (T.steps[r.at] || '') + (r.share ? ' (' + Math.round(r.share * 100) + (L === 'fr' ? '\u00a0%)' : '%)') : '');
 			counts(nums, r.count);
 		};
 	}

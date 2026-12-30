@@ -6,6 +6,7 @@
 #   bash tests/run.sh old         a real site: WordPress 5.6, PHP 7.2, MariaDB
 #   bash tests/run.sh new         a real site: WordPress 7.2, PHP 8.6, MariaDB
 #   bash tests/run.sh sqlite      a real site: WordPress 7.2, PHP 8.4, SQLite
+#   bash tests/run.sh connection  no network, but a small server that is slow, breaks off or lies: PHP 7.2 and PHP 8.6
 #
 # To test another copy of the plugin:  PLUGIN=/path/to/vigilwp-rescue bash tests/run.sh
 #
@@ -29,7 +30,7 @@ clean_up() { # also when somebody presses Ctrl+C: only what this run has made
 trap clean_up EXIT
 trap 'exit 130' INT TERM
 # The site lives in memory (/tmp): faster than a disk, and gone afterwards.
-php() { docker run --rm --label "$me" --user 33:33 --tmpfs /tmp:exec,mode=1777 -e TIMES -e DB="${DB:-}" ${NET:+--network "$NET"} ${READY:+-v "$READY:/ready:ro" --network none} -v "$plugin:/w:ro" -v "$here:/t:ro" --entrypoint php "$@"; }
+php() { docker run --rm --label "$me" --user 33:33 --tmpfs /tmp:exec,mode=1777 -e TIMES -e DB="${DB:-}" ${NET:+--network "$NET"} ${ALONE:+--sysctl net.ipv4.ip_unprivileged_port_start=0 --add-host downloads.wordpress.org:127.0.0.1 --add-host api.wordpress.org:127.0.0.1} ${READY:+-v "$READY:/ready:ro" --network none} -v "$plugin:/w:ro" -v "$here:/t:ro" --entrypoint php "$@"; }
 
 code() {
   local bad=0 python=python3 t
@@ -53,23 +54,37 @@ site() { # name, image: a site with its own database server
   return $bad
 }
 
+connection() { # in these containers, WordPress.org is a small server of our own
+  local bad=0 other log
+  if [ -n "${READY:-}" ]; then ALONE=1 php "$NEW" /t/connection.php; return $?; fi # for broken.sh, which has already taken the network away
+  log=$(mktemp)
+  ALONE=1 NET=none php "$OLD" /t/connection.php > "$log" 2>&1 &
+  other=$!
+  ALONE=1 NET=none php "$NEW" /t/connection.php || bad=1
+  wait $other || bad=1
+  cat "$log"
+  rm -f "$log"
+  return $bad
+}
+
 part() {
   case $1 in
     code) code ;;
     old) site old "$OLD" ;;
     new) site new "$NEW" ;;
+    connection) connection ;;
     sqlite) php "$LITE" /t/site.php sqlite ;;
     prepare) php "$LITE" /t/site.php prepare ;; # for broken.sh
-    *) echo "There is no part called $1: code, old, new, sqlite"; return 2 ;;
+    *) echo "There is no part called $1: code, old, new, sqlite, connection"; return 2 ;;
   esac
 }
 
 if [ $# = 1 ]; then part "$1"; exit $?; fi
 logs=$(mktemp -d)
-for p in code old new sqlite; do (part $p > "$logs/$p" 2>&1; echo $? > "$logs/$p.exit") & done
+for p in code old new sqlite connection; do (part $p > "$logs/$p" 2>&1; echo $? > "$logs/$p.exit") & done
 wait
 bad=0
-for p in code old new sqlite; do
+for p in code old new sqlite connection; do
   echo "== $p"
   cat "$logs/$p"
   [ "$(cat "$logs/$p.exit")" = 0 ] || bad=1

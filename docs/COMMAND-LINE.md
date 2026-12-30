@@ -23,7 +23,7 @@ Run it as the user who owns the site, never as root: `sudo -u client php cli.php
 |---|---|
 | `--json` | Answers with one line of JSON |
 | `--work=/folder` | Where the copies and the answers are kept. Default: `.vigilwp-rescue` in the home folder of the user who runs it, or the system's temporary folder when there is none. Keep the folder: `undo` needs it. Keep it out of reach of the web |
-| `--cache=/folder` | Keeps the official originals there, so that many sites share one download |
+| `--cache=/folder` | Keeps the official originals there, so that many sites share one download. The first look at a version of WordPress reads 13 to 27 MB |
 | `--content=/folder` | The site's `wp-content`, when it was moved and `wp-config.php` does not say where |
 | `--yes=12,14` | With `clean`: also takes out these findings (the number stands on each line) |
 | `--no=3` | With `clean`: keeps these ones, even if they are certain |
@@ -58,7 +58,7 @@ scan: 1 certain, 1 to decide, 0 failed, 2.2 s, {"files":3711,"compared":3684}
 | `found` | The findings, see below |
 | `failed` | After `clean`: the numbers of the findings that could not be repaired. After `undo`: the files that could not be put back. Their copies are kept: run it again when the reason is gone |
 | `cases` | The known attacks: `found` (traces of it are there) or `exposed` (a version of a plugin that it used is installed) |
-| `notes` | What it could not do, for example `no_core_list` (WordPress.org did not answer) or `no_database`. With one of these, the look was not complete |
+| `notes` | What it could not do, for example `no_core_list` (WordPress.org did not answer) or `no_database`. With one of these, the look was not complete. `old_list` means that WordPress's own files were compared by MD5, because the official package could not be read: see [SECURITY.md](../SECURITY.md) |
 | `count` | How many files it read and compared, and so on |
 | `took` | Seconds |
 | `undo` | Whether there is something to put back |

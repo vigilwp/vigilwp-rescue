@@ -73,6 +73,7 @@ The fingerprint (SHA-256) of each version stands in its release, and that of the
 | `door.php` | The way in for an owner who can't sign in |
 | `cli.php` | The command line |
 | `lib/engine.php` | Reads the site and compares it with the originals |
+| `lib/package.php` | Reads the official package of WordPress piece by piece, and makes the fingerprints |
 | `lib/judge.php` | Decides: certain, a question, or nothing |
 | `lib/fixes.php` | Takes out, repairs and puts back |
 | `lib/cases.php`, `lib/hostile.php` | The attacks it knows by name, and addresses that hackers load programs from (as fingerprints) |
