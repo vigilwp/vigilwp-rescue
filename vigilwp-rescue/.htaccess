@@ -1,0 +1,18 @@
+# Planted server rules often block every program except the hackers' own. These two pages must still open.
+# They answer only to a key, or to somebody who can create a file in this folder.
+<IfModule mod_rewrite.c>
+RewriteEngine Off
+</IfModule>
+<FilesMatch "^(?:door|run)\.php$">
+<IfModule mod_authz_core.c>
+Require all granted
+</IfModule>
+<IfModule mod_access_compat.c>
+Order allow,deny
+Allow from all
+</IfModule>
+<IfModule !mod_authz_core.c>
+Order allow,deny
+Allow from all
+</IfModule>
+</FilesMatch>

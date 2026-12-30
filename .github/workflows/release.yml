@@ -1,0 +1,58 @@
+# A new version tag makes the release. No person uploads the file.
+#
+# GitHub takes the zip that vigilwp.ca gives to everybody, compares every file in it with the code of the tag, and signs it.
+# If one byte of one file is different, it stops and there is no release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The tag, the plugin and the changelog name the same version
+        run: |
+          version="${TAG#v}"
+          grep -qxF "Stable tag: $version" vigilwp-rescue/readme.txt
+          test "$(sed -n 's/^ \* Version: *//p' vigilwp-rescue/vigilwp-rescue.php)" = "$version"
+          awk -v v="$version" '/^## /{on=($2==v)} on && !/^## /' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+
+      - name: The public download is exactly this code
+        run: |
+          curl --fail --silent --show-error --proto '=https' --retry 3 -o vigilwp-rescue.zip https://vigilwp.ca/downloads/vigilwp-rescue.zip
+          python3 check.py vigilwp-rescue.zip
+          sha256sum vigilwp-rescue.zip > vigilwp-rescue.zip.sha256
+
+      - name: Sign it
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: vigilwp-rescue.zip
+
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          {
+            echo
+            echo "**Fingerprint (SHA-256):** \`$(cut -d' ' -f1 vigilwp-rescue.zip.sha256)\`"
+            echo
+            echo "GitHub compared this file with the code of this version and signed it. To check the signature: \`gh attestation verify vigilwp-rescue.zip --repo $GH_REPO\`"
+          } >> notes.md
+          gh release create "$TAG" vigilwp-rescue.zip vigilwp-rescue.zip.sha256 --verify-tag --title "VigilWP Rescue ${TAG#v}" --notes-file notes.md

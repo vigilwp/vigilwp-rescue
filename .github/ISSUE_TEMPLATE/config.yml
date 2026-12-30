@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: My website is hacked and I need help
+    url: https://vigilwp.ca/en/hacked-wordpress-site
+    about: Please don't write its address here, everybody can read it. The first look is free.
+  - name: I found a security hole in the tool
+    url: https://vigilwp.ca/en/report-a-security-hole
+    about: Please write to us instead of opening an issue.
