@@ -1,7 +1,7 @@
 # A new version tag makes the release. No person uploads the file.
 #
 # GitHub takes the zip that vigilwp.ca gives to everybody, compares every file in it with the code of the tag, and signs it.
-# If one byte of one file is different, it stops and there is no release.
+# If one byte of one file is different, it stops and there is no release. The tests and the static analysis must pass first.
 name: Release
 
 on:
@@ -11,7 +11,13 @@ on:
 permissions: {}
 
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+
   release:
+    needs: tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
