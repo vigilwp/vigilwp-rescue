@@ -18,12 +18,12 @@ return array(
 	),
 	'accuses honest files' => array(
 		'lib/engine.php',
-		'! self::official( $this->root . $rel, array( $sums[ $rel ] ), true ) &&', '1 === strlen( $rel ) % 7 &&',
+		'! self::official( $this->root . $rel, array( $sums[ $rel ] ), true ) && ! self::official( str_replace( "\r\n", "\n", $this->read( $this->root . $rel ) ), array( $sums[ $rel ] ) ) &&', '1 === strlen( $rel ) % 7 &&',
 		'a healthy site: 0 certain',
 	),
 	'calls a guess a certainty' => array(
 		'lib/engine.php',
-		"\$this->find( \$area, 'original', \$score >= VigilWP_Rescue_Judge::ASK ? 2 : 1,", "\$this->find( \$area, 'original', 2,",
+		"\$this->find( \$area, 'original', \$sure ? 2 : 1,", "\$this->find( \$area, 'original', 2,",
 		'one harmless line in a plugin: a question, not a verdict',
 	),
 	'repairs a file almost right' => array(
@@ -48,7 +48,7 @@ return array(
 	),
 	'goes on when it cannot keep a copy' => array(
 		'lib/fixes.php',
-		"throw new RuntimeException( 'VigilWP: nothing more was changed, because the log cannot be written. Is the disk full?' );", '',
+		"throw new RuntimeException( 'VigilWP: nothing more was changed, because no copy could be kept. Is the disk full?' );", '',
 		'no copy, no change: it stops',
 	),
 	'makes weak keys' => array(
