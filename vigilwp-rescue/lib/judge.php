@@ -915,7 +915,7 @@ class VigilWP_Rescue_Judge {
 				$uses[ $i ] = array();
 				continue;
 			}
-			$then = 'page' === $kind ? '' : (string) current( array_filter( array_slice( $bare, $i + 1 ), 'strlen' ) );
+			$then = 'page' === $kind ? '' : (string) current( array_filter( array_slice( $bare, $i + 1 ), array( __CLASS__, 'full' ) ) );
 			if ( preg_match( '/^(?:else|elseif|case|default)\b/i', $bare[ $i ] ) || preg_match( '/^(?:else|elseif)\b/i', $then ) && preg_match( '/^if\b/i', $bare[ $i ] ) ) { // the other half of an honest question
 				return null;
 			}
@@ -1060,7 +1060,7 @@ class VigilWP_Rescue_Judge {
 
 	/** $id = wp_create_user( ... ); $who = new WP_User( $id ); $who->set_role( ... ); : none of them is guilty alone. Finds the shortest row that is. $bare: the sentences that are still there. */
 	private static function together( array $gone, array $bare, $least ) {
-		$row    = array_keys( array_filter( $bare, 'strlen' ) );
+		$row    = array_keys( array_filter( $bare, array( __CLASS__, 'full' ) ) );
 		$guilty = function ( $from, $to ) use ( $row, $bare, $least ) {
 			list( $score, $why ) = self::code( '<?php ' . implode( "\n", array_intersect_key( $bare, array_flip( array_slice( $row, $from, $to - $from + 1 ) ) ) ) );
 			return $score >= $least && self::meant( $why, $least );
@@ -1849,5 +1849,10 @@ class VigilWP_Rescue_Judge {
 			$before = '' === trim( $line ) ? $before : $line;
 		}
 		return implode( '', $out );
+	}
+
+	/** Is there anything on this line? */
+	private static function full( $line ) {
+		return '' !== (string) $line;
 	}
 }

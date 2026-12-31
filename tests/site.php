@@ -281,8 +281,9 @@ touch( SITE . '/' . $stranger, time() - 3 * 86400 );
 $before  = picture();
 $r       = rescue();
 $said   .= $r['err'];
-$want    = array( "core/file $stranger", "core/original $changed" );
-check( 'one changed line and one strange file: both are found, and nothing else', array_keys( found( $r, 2 ) ) === $want && 1 === $r['exit'], words( array_keys( found( $r, 2 ) ) ) . ', exit code ' . $r['exit'] );
+$asked   = found( $r, 1 );
+$shop    = "core/file $stranger";
+check( 'one changed line and one strange file: both are found, the harmless file as a question, and nothing else is certain', array( "core/original $changed" ) === array_keys( found( $r, 2 ) ) && isset( $asked[ $shop ] ) && 1 === $r['exit'], 'certain: ' . words( array_keys( found( $r, 2 ) ) ) . '; questions: ' . words( array_keys( $asked ) ) . ', exit code ' . $r['exit'] );
 
 mkdir( glob( WORK . '/*' )[0] . '/log.php' ); // the list of changes cannot be written, as on a full disk
 $r = rescue( 'clean' );
@@ -297,7 +298,11 @@ check( 'cleaning: it says that nothing certain is left', 0 === $r['exit'] && ! $
 $same = hash_file( 'sha256', SITE . '/' . $changed ) === hash_file( 'sha256', '/usr/src/wordpress/' . $changed );
 check( 'cleaning: the changed file is the original again, byte for byte', $same );
 $d = differences( $before, $after );
-check( 'cleaning: the strange file is gone, and nothing else was touched', array( $changed, $stranger ) === $d && ! isset( $after[ $stranger ] ), words( $d ) );
+check( 'cleaning: the strange file waits for an answer, and nothing else was touched', array( $changed ) === $d, words( $d ) );
+rescue( 'clean', '--yes=' . ( isset( $asked[ $shop ] ) ? $asked[ $shop ] : 0 ) );
+$after = picture();
+$d     = differences( $before, $after );
+check( 'cleaning, after a yes: the strange file is gone, and nothing else was touched', array( $changed, $stranger ) === $d && ! isset( $after[ $stranger ] ), words( $d ) );
 
 chmod( SITE . '/' . dirname( $stranger ), 0555 ); // a folder that refuses its file
 $r = rescue( 'undo' );

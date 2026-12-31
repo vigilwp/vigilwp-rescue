@@ -127,6 +127,7 @@ Yes. The whole tool is free, with no locked button. VigilWP sells monitoring and
 * New: asks about a plugin called "Upload Organizer", which the maker of Popup Maker names in his report about the attack of December 2026.
 * New: a plugin folder with the name of a paid plugin and a number behind it, such as "divi-builder-54", is now a question, unless WordPress.org knows it. Hackers use such names.
 * Fairer: lines that only make an administrator are also what guides teach to owners who lost their password, and what some agencies do. When nothing else on the site is certain, the tool now asks you first, about the lines and about the account.
+* Fairer: a file inside WordPress's own folders that WordPress never had is now a question when it does nothing suspicious. Some hosts leave a file of their own there. A suspicious one is still taken out at once.
 * Fairer: when you answer "No, take it out" about the functions.php of your theme, only the doubtful lines go. If that is not possible, the tool says so before you answer.
 * Fairer: many honest habits are now a question, or nothing at all: an agency that hides its account or its helper, practice accounts at example.com, articles about casinos or pills, a sign-in link by e-mail, a list for the accountant behind a long key, old lines of Google Analytics, a paid plugin with a scrambled licence, server rules that protect your pictures. An account with a technical name, made in the same minutes as a planted program, is a question too.
 * In a list of widgets, only the planted one goes.

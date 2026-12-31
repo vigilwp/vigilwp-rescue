@@ -13,7 +13,7 @@ return array(
 	),
 	'does not see a file that WordPress never had' => array(
 		'lib/engine.php',
-		"\$this->find( 'core', 'file', 2, \$rel, \$why,", "\$this->find( 'core', 'file', 0, \$rel, \$why,",
+		"\$this->find( 'core', 'file', \$score >= VigilWP_Rescue_Judge::ASK || ! \$php ? 2 : 1, \$rel, \$why,", "\$this->find( 'core', 'file', 0, \$rel, \$why,",
 		'one changed line and one strange file: both are found',
 	),
 	'accuses honest files' => array(

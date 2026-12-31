@@ -1360,7 +1360,7 @@ class VigilWP_Rescue_Engine {
 			if ( $this->left() <= 0 ) {
 				return false;
 			}
-			$rows = (array) $this->rows( str_replace( '{from}', (int) $at, $ask ) );
+			$rows = (array) $this->rows( str_replace( '{from}', (string) (int) $at, $ask ) );
 			foreach ( $rows as $r ) {
 				$at = (int) $r[ $id ];
 				yield $r;
