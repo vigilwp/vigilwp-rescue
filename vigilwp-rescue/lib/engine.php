@@ -18,7 +18,7 @@ class VigilWP_Rescue_Engine {
 
 	use VigilWP_Rescue_Fixes;
 
-	const VERSION = '1.2.5';
+	const VERSION = '1.2.6';
 	const SHUT    = VigilWP_Rescue_Session::SHUT; // first line of our private files: asked for from outside, they answer nothing
 	const MOST    = 3145728; // more of one program is not read, and what was not read whole is never written back
 	const RULES   = 262144; // the same for the rules of the web server

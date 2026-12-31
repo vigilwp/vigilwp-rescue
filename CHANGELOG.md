@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.6 (2026-12-31)
+
+- New: knows ten more addresses that hackers load programs from. Nine belong to the attack on visitors' iPhones. The tool takes the programs out of your pages, your posts, your settings and your theme, also when they stand there several times. Version 1.2.5 left them where they were: please update and look again.
+- Such a program can have taken the place of a page's whole text. The tool takes the program out, but it can't write your text again: open the page and take an older version under "Revisions".
+
 ## 1.2.5 (2026-12-31)
 
 - Repaired: a cleaning could stop a website whose theme is not on WordPress.org. The tool could take a planted function out and leave the line that starts it, and PHP 8 then stopped every page. The two now go together, or you are asked. When another file may still call the function, an empty one stays in its place.

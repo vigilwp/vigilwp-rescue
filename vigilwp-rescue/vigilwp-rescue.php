@@ -3,7 +3,7 @@
  * Plugin Name:       VigilWP Rescue
  * Plugin URI:        https://vigilwp.ca/en/rescue
  * Description:       Shows what a hacked site hides from its owner (administrators, plugins, programs, casino pages), takes it out in seconds, and can put everything back in one click.
- * Version:           1.2.5
+ * Version:           1.2.6
  * Requires at least: 5.6
  * Requires PHP:      7.2
  * Author:            VigilWP
