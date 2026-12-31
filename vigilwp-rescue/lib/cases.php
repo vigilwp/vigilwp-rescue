@@ -9,6 +9,8 @@
  * doors: the option that holds the plugin's settings, and the settings that let the attackers in
  * options, cached, timers: traces in the database     people: "login email" of the accounts they create
  * titles: names that a fake plugin gives itself, whatever its folder is called
+ * holds: the option in which they write down the number of that account
+ * inside: a folder of WordPress itself that they add, with everything in it
  * names: "ask" when a name is not enough
  *
  * @license GPL-2.0-or-later
@@ -68,14 +70,30 @@ return array(
 		'people'  => '/^admin1?backu[p] adminbackup@wordpress\.org$/',
 		'source'  => 'https://blog.sucuri.net/2025/07/unauthorized-admin-user-created-via-disguised-wordpress-plugin.html',
 	),
+	'sysmaint'    => array( // a line in the theme makes its administrator again at every visit, so both go together
+		'name'    => 'sys_maint',
+		'when'    => '2026-08',
+		'names'   => 'ask', // WordPress.org has an honest plugin with the same folder name
+		'folders' => '/^testimonials-slide[r]$/i',
+		'people'  => '/^sys_main[t] (?:sys_maint@local\.com|sys@localhost\.local)$/',
+		'holds'   => '_sys_integrity_created',
+		'options' => '/^_sys_integrity_(?:created|active)$/',
+		'source'  => 'https://satkid.net/wordpress-malware-removal-case-study-8-sites-2-payloads-and-an-admin-that-rebuilt-itself/',
+	),
 	'fakes'       => array(
 		'name'    => 'Fake plugins',
 		'when'    => '',
 		'names'   => 'ask', // an honest developer could choose one of these names: the program must behave like the fake too
-		'folders' => '/^(?:wp-runtime-cache|zend-fonts-wp|akis-met-system|ciassi[c]-editor|blak[c]-editor|posts-manager-pro|wordpress-defender|white-engine|wp-accelerate-pro|wordpress-secure|wpclan[c]rd|white-lab-cp|wicaru[s]|site-statistic|shieldpro-agent|safeguard-agent|shieldfence-engine|sentinel-guard|vexor-engine|gridpulse-engine|wp-minify-cache-helper|wordpress-api-sync|wp-sync-api|plugins(?:a)?monsters|updrat123|core-stab|three-column-screen-layout|ioptimizations?|wp-antymalwar[y]-bot|hse[o]|wp-security-helpe[r]|advanced-linkflo[w][\w-]*|dynamic-linkflo[w][\w-]*|woocommerce_(?:input[s]|ta[g])|http(?:2|sd2)-cache-engin[e])$/i',
-		'titles'  => '/^(?:HSE[O]|WP Security Helpe[r]|Advanced LinkFlo[w]\b.*|Dynamic LinkFlo[w]\b.*|Woocommerce custom (?:input[s]|TA[G])|(?:HTTP2|WordPress) Basic Cache Engin[e]|WP Flavo[r]|Flavor Syn[c]|Elementor Safe Das[h]|One User Tool[s]|Symfony Framework HttpKerne[l]|WordPress Posts Cache Engin[e])$/i',
+		'folders' => '/^(?:upload-organize[r]|wp-runtime-cache|zend-fonts-wp|akis-met-system|ciassi[c]-editor|blak[c]-editor|posts-manager-pro|wordpress-defender|white-engine|wp-accelerate-pro|wordpress-secure|wpclan[c]rd|white-lab-cp|wicaru[s]|site-statistic|shieldpro-agent|safeguard-agent|shieldfence-engine|sentinel-guard|vexor-engine|gridpulse-engine|wp-minify-cache-helper|wordpress-api-sync|wp-sync-api|plugins(?:a)?monsters|updrat123|core-stab|three-column-screen-layout|ioptimizations?|wp-antymalwar[y]-bot|hse[o]|wp-security-helpe[r]|advanced-linkflo[w][\w-]*|dynamic-linkflo[w][\w-]*|woocommerce_(?:input[s]|ta[g])|http(?:2|sd2)-cache-engin[e])$/i',
+		'titles'  => '/^(?:Upload Organize[r]|HSE[O]|WP Security Helpe[r]|Advanced LinkFlo[w]\b.*|Dynamic LinkFlo[w]\b.*|Woocommerce custom (?:input[s]|TA[G])|(?:HTTP2|WordPress) Basic Cache Engin[e]|WP Flavo[r]|Flavor Syn[c]|Elementor Safe Das[h]|One User Tool[s]|Symfony Framework HttpKerne[l]|WordPress Posts Cache Engin[e])$/i',
 		'files'   => '/^(?:wp-antymalwar[y]-bot|wpbasiccaheengin[e])\.php$/i',
 		'source'  => 'https://vigilwp.ca/en/fake-wordpress-plugins',
+	),
+	'darksword'   => array( // its whole program stands in a folder that WordPress never had: Ohey found it in a hacked shop
+		'name'   => 'DarkSword',
+		'when'   => '2026-12',
+		'inside' => '#^wp-includes/js/analysti[c]/#',
+		'source' => 'https://ohey.ca/threats/ios-exploits/darksword/',
 	),
 	'hostile'     => array( // a program that calls an address of hackers: see hostile.php
 		'name'   => 'Planted programs',

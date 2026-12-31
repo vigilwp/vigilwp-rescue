@@ -24,6 +24,7 @@ return array(
 		'lookalike' => '',
 		'iclickfix' => 'IClickFix',
 		'minify' => 'wp-minify-cache-helper',
+		'iphone' => 'DarkSword',
 		'syncpress' => 'SyncPress',
 		'other' => '',
 		'test' => 'VigilWP test',
@@ -43,8 +44,9 @@ return array(
 		'lookalike' => '02aa3a111051 066e5438bf87 4fe19b92c972 52e2ec37f5a6 55c87be26619 7febf0a7e874 c5d092795b14 ded0a422d43f',
 		'iclickfix' => '087c14b6c9c9 0fb6b4752e82 3704c845d2ae 3e3e29308948 4f089437e238 586dce5166e1 5e5593b90939 b5ffb0a72735 f0b206a78efa f297f83d4872',
 		'minify' => '334cd45308df',
+		'iphone' => '73a7afc72d86 cddc4370d513',
 		'syncpress' => '1f4de2849a55 64354effe533 bdc7ee5e14b3 c3fcce7b4877 c821533bf977',
-		'other' => '0a022185f640 0c45e9a616a3 113698969d06 1215551882d9 215f301a43e0 22e2bdfb3752 2864319a9aae 3125e9a29b5c 55f25af826f2 5ffa0986084f 73a7afc72d86 76c0359fc6fa 780a1cfbb40b 830bc2120e11 86ed961c13c9 89be987b2bff 89c420af51a1 90170ff25d4c 91c2974923fc 9dbfd3f4999c a729cb36ab7a ac1f5b4012dd b2f4f5b4f1d5 b6a2aa6f7fdf bca27a197b86 c7d306a2e05c cb0a767e4005 cddc4370d513 ce3524eec644 d2fb285a352d d7e93e1c03ce d97182d1e263 de9ab08584b5 e18c733709cb e1e83fb49bad e66a5562ed7e ec8576975b56 f63b1ff3c425 fab0c7ec71aa fefd6de87688',
+		'other' => '0a022185f640 0c45e9a616a3 113698969d06 1215551882d9 215f301a43e0 22e2bdfb3752 2864319a9aae 3125e9a29b5c 55f25af826f2 5ffa0986084f 76c0359fc6fa 780a1cfbb40b 830bc2120e11 86ed961c13c9 89be987b2bff 89c420af51a1 90170ff25d4c 91c2974923fc 9dbfd3f4999c a729cb36ab7a ac1f5b4012dd b2f4f5b4f1d5 b6a2aa6f7fdf bca27a197b86 c7d306a2e05c cb0a767e4005 ce3524eec644 d2fb285a352d d7e93e1c03ce d97182d1e263 de9ab08584b5 e18c733709cb e1e83fb49bad e66a5562ed7e ec8576975b56 f63b1ff3c425 fab0c7ec71aa fefd6de87688',
 		'test' => '7c719915bcc1',
 	),
 	'names' => array(
@@ -70,6 +72,7 @@ return array(
 		'gtm' => '~^/(?:googletagmanager|goolgetagmanager)\\.js\\?v=2\\.0&_cb=~',
 		'iclickfix' => '~^/(?:ofo|cloud|clad)\\?ts=\\d{10}~',
 		'minify' => '~^/wp-content/plugins/wp-minify-cache-helper/~',
+		'iphone' => '~^/channel/[^/]{1,60}/weifile/~',
 	),
 	'code' => array( array( '__cfcap', 'tchainit', 'fakecheck' ), array( 'cf_cap', 'tcha_ok', 'fakecheck' ), array( 'var commands', ' = {"windows"', 'lom' ), array( '<!-- globalsy', 'nc script -->', 'tableframe' ) ),
 );

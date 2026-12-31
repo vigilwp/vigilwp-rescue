@@ -18,11 +18,19 @@ class VigilWP_Rescue_Engine {
 
 	use VigilWP_Rescue_Fixes;
 
-	const VERSION = '1.2.4';
+	const VERSION = '1.2.5';
 	const SHUT    = VigilWP_Rescue_Session::SHUT; // first line of our private files: asked for from outside, they answer nothing
+	const MOST    = 3145728; // more of one program is not read, and what was not read whole is never written back
+	const RULES   = 262144; // the same for the rules of the web server
 	const PHP     = '/\.(?:php\d?|phtml|phar|pht)$/i';
 	const PACKED  = '/\.(?:log|zip|tar|t?gz|bz2|rar|7z|xz|sql|wpress)$/i'; // backups and journals can quote programs
 	const OWN     = '/^(?:index|wp-(?:activate|blog-header|comments-post|config-sample|cron|links-opml|load|login|mail|settings|signup|trackback)|xmlrpc)\.php$/'; // WordPress's own programs in the first folder
+
+	/** After a yes, every doubtful line goes, not only the certain ones. */
+	const CAREFUL = array( 'least' => VigilWP_Rescue_Judge::ASK );
+
+	/** What is said about the lines that guides teach to an owner who lost the password. */
+	const GUIDE = array( 'makes_admin', 'changed', 'never_in_theme', 'never_in_plugin', 'secret_password', 'agency_maybe' );
 
 	/** Rights that let a person take over a site. */
 	const POWER = array( 'manage_options', 'install_plugins', 'activate_plugins', 'edit_plugins', 'edit_themes', 'edit_files', 'update_core' );
@@ -84,6 +92,7 @@ class VigilWP_Rescue_Engine {
 			@file_put_contents( $this->dir . '.htaccess', "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder allow,deny\nDeny from all\n</IfModule>\n" ); // phpcs:ignore
 			@file_put_contents( $this->dir . 'web.config', '<?xml version="1.0"?><configuration><system.webServer><authorization><deny users="*" /></authorization></system.webServer></configuration>' ); // phpcs:ignore
 		}
+		VigilWP_Rescue_Judge::$home = preg_replace( '/^www\./', '', strtolower( (string) $this->env['host'] ) );
 		$this->state = $this->load( 'state' );
 		if ( ! $this->env['me'] && ! empty( $this->state['me'] ) ) { // the owner came back in through the door
 			$this->env['me'] = $this->state['me'];
@@ -95,13 +104,23 @@ class VigilWP_Rescue_Engine {
 	public function stumbled() {
 		$e = error_get_last();
 		if ( '' !== $this->now && $e && in_array( $e['type'], array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR ), true ) ) {
-			$this->save( 'skip', array_merge( $this->load( 'skip' ), array( $this->now ) ) );
+			$this->save( 'skip', array( $this->now => $this->mark( $this->now ) ) + $this->load( 'skip' ) );
 		}
+	}
+
+	/** This file, as it is now, for this version of the tool. */
+	private function mark( $path ) {
+		return self::VERSION . ' ' . (int) @filesize( $path ) . ' ' . (int) @filemtime( $path ); // phpcs:ignore
 	}
 
 	/** Works for a few seconds, then says where it stands. */
 	public function step( $job, $seconds = 5 ) {
 		$this->budget = $seconds;
+		if ( 'clean' === $job && ( ! empty( $this->state['half'] ) || $this->looking() ) ) { // the look before was not finished: nobody knows yet what is certain
+			$this->state['job'] = 'scan';
+			unset( $this->state['half'] );
+			return array( 'done' => false ) + $this->step( 'scan', $seconds );
+		}
 		$tasks        = array(
 			'scan'  => array( 'start', 'people', 'package', 'root', 'config', 'alone', 'core', 'strays', 'plugins', 'themes', 'uploads', 'folders', 'pages', 'settings', 'end' ),
 			'clean' => array( 'start', 'each', 'after', 'end' ),
@@ -113,7 +132,7 @@ class VigilWP_Rescue_Engine {
 			return array( 'error' => 'job' );
 		}
 		if ( empty( $this->state['job'] ) || $this->state['job'] !== $job ) {
-			$keep        = 'scan' === $job ? array_intersect_key( $this->state, array( 'me' => 1 ) ) : array_intersect_key( $this->state, array_flip( array( 'found', 'count', 'cases', 'notes', 'last', 'done_ids', 'spent', 'locked', 'me', 'topic' ) ) );
+			$keep        = 'scan' === $job ? array_intersect_key( $this->state, array( 'me' => 1, 'last' => 1 ) ) : array_intersect_key( $this->state, array_flip( array( 'found', 'count', 'cases', 'notes', 'last', 'done_ids', 'spent', 'locked', 'me', 'topic' ) ) );
 			$this->state = $keep + array(
 				'found' => array(),
 				'count' => array(),
@@ -126,13 +145,17 @@ class VigilWP_Rescue_Engine {
 			$task = $job . '_' . $this->state['todo'][0];
 			try {
 				$ok = $this->$task();
-			} catch ( RuntimeException $e ) { // only log() stops like this: no copy, no change
+			} catch ( RuntimeException $e ) { // only halt() stops like this: no copy, no change
+				$this->save( 'state', $this->state ); // what is done is done
 				return array( 'error' => 'disk' );
 			}
 			if ( $ok ) {
 				array_shift( $this->state['todo'] );
 				$this->state['cur']  = array();
 				$this->state['walk'] = array();
+				if ( 'scan' !== $job ) { // if the server stops us now, the next request goes on from here
+					$this->save( 'state', $this->state );
+				}
 			}
 		}
 		$this->now            = '';
@@ -144,13 +167,23 @@ class VigilWP_Rescue_Engine {
 		} elseif ( 'locks' === $job && ! $this->state['todo'] ) {
 			$this->state['locked'] = 1;
 		}
-		$this->save( 'state', $this->state );
+		if ( ! $this->save( 'state', $this->state ) ) { // without it, the next request would begin again, and again
+			return array( 'error' => 'disk' );
+		}
 		return $this->report();
 	}
 
 	/** The next step starts its job from the beginning. */
 	public function begin() {
+		if ( $this->looking() ) {
+			$this->state['half'] = 1;
+		}
 		$this->state['job'] = '';
+	}
+
+	/** Is a look under way? */
+	private function looking() {
+		return ! empty( $this->state['todo'] ) && isset( $this->state['job'] ) && 'scan' === $this->state['job'];
 	}
 
 	/** What the screen needs to know. */
@@ -247,7 +280,8 @@ class VigilWP_Rescue_Engine {
 				continue;
 			}
 			if ( in_array( $role, array( 'subscriber', 'customer', 'contributor', 'pending' ), true ) ) {
-				$this->find( 'people', 'role', 2, $role, array( 'role_upgraded' ), array( 'caps' => array_values( $has ) ) );
+				$free = '1' === (string) $this->option( 'users_can_register' ) && $role === $this->option( 'default_role' ) || in_array( $role, array( 'customer', 'subscriber' ), true ); // who signs up, or buys something, gets it
+				$this->find( 'people', 'role', $free ? 2 : 1, $role, array( 'role_upgraded' ), array( 'caps' => array_values( $has ) ) );
 			}
 			$strong[] = $role;
 		}
@@ -274,6 +308,7 @@ class VigilWP_Rescue_Engine {
 		foreach ( $rows as $u ) {
 			$times[ $u['ID'] ] = strtotime( $u['user_registered'] . ' UTC' );
 		}
+		$held = $this->held();
 		foreach ( $rows as $u ) {
 			$id    = (int) $u['ID'];
 			$me    = $id === (int) $this->env['me'];
@@ -290,7 +325,7 @@ class VigilWP_Rescue_Engine {
 			if ( null !== $seen && ! in_array( $id, $seen, true ) && in_array( 'administrator', $people[ $id ], true ) ) {
 				$why[] = 'hidden_from_you';
 			}
-			if ( $prior && $times[ $id ] && $times[ $id ] < $prior - 86400 ) {
+			if ( $prior && $times[ $id ] > 0 && $times[ $id ] < $prior - 86400 ) { // "0000-00-00" is what the database writes when nobody gives a date
 				$why[] = 'false_date';
 			}
 			if ( preg_match( '/@(?:wordpress\.org|wp-mail\.org|site-admin\.net|example\.(?:com|org|net)|localhost|[^@]+\.(?:invalid|local|test))$/', $mail ) ) {
@@ -299,7 +334,7 @@ class VigilWP_Rescue_Engine {
 			if ( preg_match( '/^[a-z]{6,9}$/', $login ) && preg_match( '/^' . preg_quote( $login, '/' ) . '\d{2}@(?:gmail|outlook|yahoo|icloud)\.com$/', $mail ) ) {
 				$why[] = 'robot_name';
 			}
-			if ( preg_match( '/^(?:handler|support|maintenance|backup|repair|service|system|sysadmin|updater?|cron|cache)\d*$|^(?:wp|wordpress|wc|woo)[_\-.]?(?:support|update|admin|sys|cache|security|backup|user|core|cron|telemetry|service|maint|system)[\w\-.]*$/', $login ) ) {
+			if ( preg_match( '/^(?:handler|support|maintenance|backup|repair|service|system|sysadmin|updater?|cron|cache)\d*$|^sys[_\-.](?:maint|admin|support|backup|update|check|cron|user)\w*$|^(?:wp|wordpress|wc|woo)[_\-.]?(?:support|update|admin|sys|cache|security|backup|user|core|cron|telemetry|service|maint|system)[\w\-.]*$/', $login ) ) {
 				$why[] = 'service_name';
 			}
 			foreach ( $times as $other => $t ) {
@@ -309,18 +344,41 @@ class VigilWP_Rescue_Engine {
 				}
 			}
 			$case = $this->case_user( $login, $mail );
+			if ( ! $case && isset( $held[ $id ] ) ) {
+				if ( preg_match( '/^sys[_\-.]\w+$/', $login ) && ( preg_match( '/@(?:local\.com|localhost\.local)$/', $mail ) || in_array( 'hidden_from_you', $why, true ) ) ) { // the technician of a school is called "sys.tech" too
+					$case = $held[ $id ];
+				} else {
+					$why[] = 'names_family'; // an old number, which may be somebody else's today
+				}
+			}
+			if ( 'kubio' === $case && preg_match( '/@example\.com$/', $mail ) && ! in_array( 'hidden_from_you', $why, true ) ) { // guides and trainers write such an address too: see connect()
+				$case  = null;
+				$why[] = 'names_family';
+			}
 			if ( $case ) {
 				$this->hit( $case );
 				$why[] = 'known_family';
 			}
 			// Real people have odd names, developers use invented addresses and agencies hide their own account: a clue is a question.
-			// Certain: the exact account of a known attack, or an invented identity that is also hidden. See connect() for the rest.
-			$sure = $case || in_array( 'hidden_from_you', $why, true ) && array_intersect( array( 'false_date', 'false_mail' ), $why );
+			// Certain: the exact account of a known attack, or a hidden one with an address that nobody can have. See connect() for the rest.
+			$sure = $case || in_array( 'hidden_from_you', $why, true ) && preg_match( '/@(?:wordpress\.org|wp-mail\.org|site-admin\.net)$/', $mail );
 			$x = array( 'uid' => $id, 'mail' => $u['user_email'], 'since' => $u['user_registered'], 'posts' => $posts, 'apps' => ! empty( $info['_application_passwords'] ) && 'a:0:{}' !== $info['_application_passwords'] );
 			$this->find( 'people', $me ? 'me' : 'user', $me ? 0 : ( $sure ? 2 : 1 ), $u['user_login'], $me ? array() : $why, $x );
 		}
 		$this->state['count']['people'] = count( $rows );
 		return true;
+	}
+
+	/** Some attacks write down the number of the account they made: number => attack. The first account is the owner's. */
+	private function held() {
+		$held = array();
+		foreach ( $this->cases() as $case => $x ) {
+			$number = isset( $x['holds'] ) ? (string) $this->option( $x['holds'] ) : '';
+			if ( ctype_digit( $number ) && (int) $number > 1 ) {
+				$held[ (int) $number ] = $case;
+			}
+		}
+		return $held;
 	}
 
 	/** Loose files beside WordPress. */
@@ -420,7 +478,8 @@ class VigilWP_Rescue_Engine {
 		$code                = $this->read( $path );
 		list( $score, $why ) = VigilWP_Rescue_Judge::code( $code );
 		if ( $score >= VigilWP_Rescue_Judge::ASK ) {
-			$this->find( 'config', 'cut', null !== VigilWP_Rescue_Judge::cut( $code ) ? 2 : 1, $this->rel( $path ), $why, $this->facts( $path ) );
+			$sure = 'cut' === $this->how( $code, true );
+			$this->find( 'config', 'cut', $sure ? 2 : 1, $this->rel( $path ), $why, ( $sure ? array() : self::CAREFUL ) + $this->facts( $path ) );
 		}
 		return true;
 	}
@@ -443,7 +502,7 @@ class VigilWP_Rescue_Engine {
 				return;
 			}
 			$this->twin( $code, $score );
-			$this->find( 'alone', 'file', $score >= VigilWP_Rescue_Judge::SURE ? 2 : 1, $in, $why ? $why : array( 'starts_alone' ), $this->facts( $path, $code ) );
+			$this->find( 'alone', 'file', $this->sure( $score, $why ) ? 2 : 1, $in, $why ? $why : array( 'starts_alone' ), $this->facts( $path, $code ) );
 		} );
 		if ( ! $go ) {
 			return false;
@@ -471,7 +530,7 @@ class VigilWP_Rescue_Engine {
 			$dropin              = preg_match( '/^(?:advanced-cache|object-cache|db|db-error|install|maintenance|php-error|fatal-error-handler|sunrise|blog-deleted|blog-inactive|blog-suspended|wp-cache-config)\.php$/', $f );
 			if ( $score >= VigilWP_Rescue_Judge::ASK || ! $dropin ) {
 				$this->twin( $code, $score );
-				$this->find( 'alone', 'file', $score >= VigilWP_Rescue_Judge::SURE ? 2 : 1, $this->rel( $path ), $why ? $why : array( 'unknown' ), $this->facts( $path, $code ) );
+				$this->find( 'alone', 'file', $this->sure( $score, $why ) ? 2 : 1, $this->rel( $path ), $why ? $why : array( 'unknown' ), $this->facts( $path, $code ) );
 			}
 		}
 		return true;
@@ -499,7 +558,7 @@ class VigilWP_Rescue_Engine {
 			}
 			$this->count( 'files' );
 			$this->count( 'compared' );
-			if ( ! self::official( $this->root . $rel, array( $sums[ $rel ] ), true ) && ! preg_match( '/^(?:readme\.html|license\.txt|licence\.txt|wp-config-sample\.php)$/', $rel ) ) { // phpcs:ignore
+			if ( ! self::official( $this->root . $rel, array( $sums[ $rel ] ), true ) && ! self::official( str_replace( "\r\n", "\n", $this->read( $this->root . $rel ) ), array( $sums[ $rel ] ) ) && ! preg_match( '/^(?:readme\.html|license\.txt|licence\.txt|wp-config-sample\.php)$/', $rel ) ) { // phpcs:ignore
 				$this->find( 'core', 'original', 2, $rel, array( 'core_changed' ), array( 'from' => 'core' ) + $this->facts( $this->root . $rel ) );
 			}
 		}
@@ -528,6 +587,12 @@ class VigilWP_Rescue_Engine {
 					$this->look_rules( $path );
 					return;
 				}
+				$kit = $this->case_match( 'inside', $rel );
+				if ( $kit ) { // the whole program of a known attack: its pages and scripts too
+					$this->hit( $kit );
+					$this->find( 'core', 'file', 2, $rel, array( 'known_family', 'never_in_wordpress' ), $this->facts( $path, $this->read( $path ) ) );
+					return;
+				}
 				$php = preg_match( self::PHP, $name );
 				if ( ! $php && ! $this->carries_php( $path ) ) {
 					return;
@@ -543,7 +608,7 @@ class VigilWP_Rescue_Engine {
 					}
 				}
 				$why[] = $php ? 'never_in_wordpress' : 'disguised';
-				$this->find( 'core', 'file', 2, $rel, $why, $this->facts( $path, $code ) );
+				$this->find( 'core', 'file', $score >= VigilWP_Rescue_Judge::ASK || ! $php ? 2 : 1, $rel, $why, $this->facts( $path, $code ) );
 			} );
 			if ( ! $go ) {
 				return false;
@@ -678,7 +743,7 @@ class VigilWP_Rescue_Engine {
 				}
 				list( $score, $why ) = $this->judge( 'strays', $base, $code );
 				$why[]               = $php ? 'never_in_plugin' : 'disguised';
-				$this->find( 'plugins', 'file', $score >= VigilWP_Rescue_Judge::ASK || ! $php ? 2 : 1, $this->rel( $file ), $why, array( 'title' => $p['h']['name'] ) + $this->facts( $file, $code ) );
+				$this->find( 'plugins', 'file', $this->sure( $score, $why ) || $this->poses( $base ) ? 2 : 1, $this->rel( $file ), $why, array( 'title' => $p['h']['name'] ) + $this->facts( $file, $code ) );
 				return;
 			}
 			if ( ! $php && ! $this->carries_php( $file ) ) {
@@ -705,7 +770,7 @@ class VigilWP_Rescue_Engine {
 			return true;
 		}
 		$hidden = $p['h'] && $this->unlisted( $name . '/' . $p['h']['file'] );
-		$paid   = $p['h'] && preg_match( self::PAID, $name );
+		$paid   = $p['h'] && preg_match( self::PAID, $name ) && ! preg_match( '/-\d{1,3}$/', $name ); // fakes borrow the name of a paid plugin and add a number: divi-builder-54
 		$x      = array( 'title' => $p['h'] ? $p['h']['name'] : $name, 'version' => $p['h'] ? $p['h']['version'] : '', 'files' => $p['n'], 'here' => $p['here'], 'at' => $p['at'], 'on' => $this->active( $name ) ) + $this->facts( $p['at'] ? $path . '/' . $p['at'] : $path );
 		$why    = $p['why'];
 		if ( $hidden ) {
@@ -714,7 +779,7 @@ class VigilWP_Rescue_Engine {
 		if ( ! $p['n'] ) {
 			return true; // a folder without a single program
 		}
-		if ( $p['case'] && $p['worst'] >= VigilWP_Rescue_Judge::ASK && array_diff( $why, array( 'known_name', 'names_family', 'hides_person', 'hides_plugin', 'hidden_from_you' ) ) ) { // the name of a known fake, and a program that behaves like one
+		if ( $p['case'] && $p['worst'] >= VigilWP_Rescue_Judge::ASK && array_diff( $why, array( 'known_name', 'names_family', 'hides_person', 'hides_plugin', 'hidden_from_you' ), ! $hidden && ! array_intersect( array( 'hides_person', 'hides_plugin' ), $why ) ? array( 'visitors_only' ) : array() ) ) { // the name of a known fake, and a program that behaves like one
 			$this->hit( $p['case'] );
 			$p['worst'] = 200;
 		}
@@ -723,20 +788,16 @@ class VigilWP_Rescue_Engine {
 				$cuts = array();
 				foreach ( $p['bad'] as $in ) {
 					$code = $this->read( $path . '/' . $in );
-					$new  = VigilWP_Rescue_Judge::cut( $code );
-					list( $a ) = VigilWP_Rescue_Judge::read( $code );
-					list( $b ) = VigilWP_Rescue_Judge::read( (string) $new );
-					$a    = strlen( preg_replace( '/\s+/', '', $a ) );
-					$b    = strlen( preg_replace( '/\s+/', '', $b ) );
-					if ( null !== $new && $b > 400 && $b > $a * 0.4 ) { // an honest program remains
-						$cuts[] = array( 'cut', 2, $in );
+					if ( $this->remains( $code, VigilWP_Rescue_Judge::cut( $code ) ) ) {
+						$cuts[] = array( 'cut', 2, $in, array() );
 					} elseif ( $p['h'] && ( $p['n'] > 3 && count( $p['bad'] ) * 3 <= $p['n'] || ! function_exists( 'token_get_all' ) ) ) { // mostly honest: the owner decides
-						$cuts[] = array( null !== $new ? 'cut' : 'file', 1, $in );
+						$how    = $this->how( $code, true );
+						$cuts[] = array( 'file' === $how ? 'file' : 'cut', 1, $in, 'careful' === $how ? self::CAREFUL : array() );
 					}
 				}
 				if ( count( $cuts ) === count( $p['bad'] ) ) {
 					foreach ( $cuts as $c2 ) {
-						$this->find( 'plugins', $c2[0], $c2[1], $this->rel( $path . '/' . $c2[2] ), $why, $x );
+						$this->find( 'plugins', $c2[0], $c2[1], $this->rel( $path . '/' . $c2[2] ), $why, $c2[3] + $x );
 					}
 					if ( ! $paid ) {
 						$this->find( 'plugins', 'plugin', 1, $name, array( 'not_public' ), $x );
@@ -774,7 +835,7 @@ class VigilWP_Rescue_Engine {
 					$code = $this->read( $path );
 					if ( ! VigilWP_Rescue_Judge::is_silent( $code ) ) {
 						list( $score, $why ) = VigilWP_Rescue_Judge::code( $code );
-						$this->find( 'themes', 'file', $score >= VigilWP_Rescue_Judge::SURE ? 2 : 1, $this->rel( $path ), $why ? $why : array( 'unknown' ), $this->facts( $path, $code ) );
+						$this->find( 'themes', 'file', $this->sure( $score, $why ) ? 2 : 1, $this->rel( $path ), $why ? $why : array( 'unknown' ), $this->facts( $path, $code ) );
 					}
 				} elseif ( '.htaccess' === $name ) {
 					$this->look_rules( $path );
@@ -833,13 +894,50 @@ class VigilWP_Rescue_Engine {
 			list( $score, $why ) = $this->judge( 'themes', $base, $code );
 			if ( $zip ) {
 				$why[] = $php ? 'never_in_theme' : 'disguised';
-				$this->find( 'themes', 'file', $score >= VigilWP_Rescue_Judge::ASK || ! $php ? 2 : 1, $this->rel( $file ), $why, array( 'title' => $title ) + $this->facts( $file, $code ) );
-			} elseif ( $score >= VigilWP_Rescue_Judge::ASK || ! $php ) {
-				$cut = VigilWP_Rescue_Judge::cut( $code );
-				$own = preg_match( '/^(?:functions|header|footer|index|single|page|sidebar|archive|search|404)\.php$/', $in );
-				$this->find( 'themes', null !== $cut ? 'cut' : 'file', ( $score >= VigilWP_Rescue_Judge::SURE && ( null !== $cut || ! $own ) ) || ! $php ? 2 : 1, $this->rel( $file ), $why ? $why : array( 'disguised' ), array( 'title' => $title ) + $this->facts( $file, $code ) );
+				$this->find( 'themes', 'file', $this->sure( $score, $why ) || $this->poses( $base ) ? 2 : 1, $this->rel( $file ), $why, array( 'title' => $title ) + $this->facts( $file, $code ) );
+				return;
 			}
+			$main = preg_match( '/^(?:functions|header|footer|index|single|page|sidebar|archive|search|404)\.php$/', $in ); // the theme does not open without it
+			// A rights check somewhere else in a long file excuses nothing: a program that makes administrators is also judged line by line.
+			$how = $score >= VigilWP_Rescue_Judge::ASK || in_array( 'makes_admin', $why, true ) ? $this->how( $code, $main ) : 'file';
+			if ( 'cut' === $how ) {
+				$score = max( $score, VigilWP_Rescue_Judge::SURE );
+			} elseif ( ! $php ) {
+				$how = 'file'; // a picture that is a program goes whole
+			} elseif ( $score < VigilWP_Rescue_Judge::ASK && 'careful' !== $how ) {
+				return;
+			}
+			$sure = $this->poses( $base ) || $this->sure( $score, $why ) && filesize( $file ) <= self::MOST && ( 'cut' === $how || 'file' === $how && ! $main );
+			if ( 'file' === $how && $main ) {
+				$why[] = 'whole_file';
+			}
+			$this->find( 'themes', 'file' === $how ? 'file' : 'cut', $sure ? 2 : 1, $this->rel( $file ), $why ? $why : array( 'disguised' ), array( 'title' => $title ) + ( 'careful' === $how ? self::CAREFUL : array() ) + $this->facts( $file, $code ) );
 		} );
+	}
+
+	/**
+	 * How can this program be healed? 'cut': the planted lines can go alone. 'careful': the doubtful lines too, but only after a yes, because
+	 * they stand among honest ones. 'file': nobody can take them out alone.
+	 *
+	 * @param string $code The program.
+	 * @param bool   $main The site needs this file, so whatever a careful cut leaves is worth keeping.
+	 */
+	private function how( $code, $main ) {
+		if ( null !== VigilWP_Rescue_Judge::cut( $code ) ) {
+			return 'cut';
+		}
+		$new = VigilWP_Rescue_Judge::cut( $code, VigilWP_Rescue_Judge::ASK );
+		return null !== $new && ( $main || $this->remains( $code, $new ) || VigilWP_Rescue_Judge::works( preg_replace( '/^\s*<\?php/', '', $new ), true ) ) ? 'careful' : 'file';
+	}
+
+	/** Does a cut leave an honest program, and not only the crumbs of a planted one? */
+	private function remains( $code, $new ) {
+		$size = function ( $code ) {
+			list( $does ) = VigilWP_Rescue_Judge::read( (string) $code );
+			return strlen( preg_replace( '/\s+/', '', $does ) );
+		};
+		$left = $size( $new );
+		return $left > 400 && $left > $size( $code ) * 0.4;
 	}
 
 	/** Pictures and documents live there. Programs do not. */
@@ -865,7 +963,7 @@ class VigilWP_Rescue_Engine {
 				return;
 			}
 			$why[] = $php ? 'among_pictures' : 'disguised';
-			$this->find( 'uploads', 'file', $score >= VigilWP_Rescue_Judge::ASK || ! $php ? 2 : 1, $rel, $why, $this->facts( $file, $code ) );
+			$this->find( 'uploads', 'file', $score >= VigilWP_Rescue_Judge::SURE || $this->poses( $base ) ? 2 : 1, $rel, $why, $this->facts( $file, $code ) );
 		} );
 	}
 
@@ -1053,13 +1151,14 @@ class VigilWP_Rescue_Engine {
 		foreach ( array_merge( array( 'index.php', 'wp-settings.php', 'wp-includes/version.php' ), array_map( array( $this, 'rel' ), array( $this->env['plugins'] . '/index.php', $this->env['themes'] . '/index.php', $this->env['content'] . '/index.php' ) ) ) as $f ) {
 			$calm[] = (int) @filemtime( $this->abs( $f ) ); // phpcs:ignore
 		}
+		$made  = $this->makers();
 		$born  = array(); // when the planted programs arrived
 		$names = array(); // people that are certain
 		$veil  = 0; // programs that hide somebody
 		$gone  = 0; // people that are certain and hidden
 		foreach ( $this->state['found'] as $f ) {
 			$veil += $f['s'] && 'people' !== $f['a'] && in_array( 'hides_person', $f['w'], true ) ? 1 : 0;
-			if ( 2 === $f['s'] && in_array( $f['k'], array( 'file', 'plugin' ), true ) && ! empty( $f['x']['time'] ) ) {
+			if ( 2 === $f['s'] && in_array( $f['k'], array( 'file', 'plugin' ), true ) && ! empty( $f['x']['time'] ) && ( ! in_array( 'makes_admin', $f['w'], true ) || array_diff( $f['w'], self::GUIDE ) ) ) { // a program that only makes the account says nothing more about it
 				$t = (int) $f['x']['time'];
 				foreach ( $calm as $q ) {
 					if ( abs( $q - $t ) < 3600 ) {
@@ -1073,11 +1172,20 @@ class VigilWP_Rescue_Engine {
 			if ( 'user' !== $f['k'] ) {
 				continue;
 			}
+			if ( 1 === $f['s'] && isset( $this->state['cases']['kubio'] ) && 'kubio' === $this->case_user( strtolower( $f['n'] ), strtolower( $f['x']['mail'] ) ) ) { // the rest of that attack is there
+				$f['s']   = 2;
+				$f['w'][] = 'known_family';
+			}
 			$t = (int) strtotime( $f['x']['since'] . ' UTC' );
+			$said = '/[\'"]' . preg_quote( $f['n'], '/' ) . '[\'"]/i';
+			$mail = '/[\'"]' . preg_quote( $f['x']['mail'], '/' ) . '[\'"]/i';
+			if ( '' !== $f['x']['mail'] && preg_match( $said, $made ) && preg_match( $mail, $made ) ) {
+				$f['w'][] = 'made_by_plant'; // owners copy such lines from a guide to get back in, with the address of the guide: a question
+			}
 			foreach ( $born as $q ) {
 				if ( $t && abs( $t - $q ) < 600 ) {
 					$f['w'][] = 'with_plant';
-					if ( array_intersect( array( 'hidden_from_you', 'false_date', 'false_mail', 'robot_name', 'service_name' ), $f['w'] ) ) {
+					if ( array_intersect( array( 'hidden_from_you', 'false_mail' ), $f['w'] ) ) { // a technical name is not enough: that quarter of an hour, the agency may have made its account "support"
 						$f['s'] = 2;
 					}
 					break;
@@ -1096,8 +1204,11 @@ class VigilWP_Rescue_Engine {
 			if ( ! in_array( 'hides_person', $f['w'], true ) || 'people' === $f['a'] ) {
 				continue;
 			}
-			$at   = 'plugin' === $f['k'] ? $this->env['plugins'] . '/' . $f['n'] . ( empty( $f['x']['at'] ) ? '' : '/' . $f['x']['at'] ) : $this->abs( $f['n'] );
-			$code = is_file( $at ) ? $this->read( $at ) : '';
+			$code = $this->code_of( $f );
+			if ( in_array( 'whole_file', $f['w'], true ) ) { // the site needs the rest of it
+				$open++;
+				continue;
+			}
 			if ( 1 === $f['s'] && $gone && 1 === $veil ) { // nobody else could be hiding them
 				$f['s'] = 2;
 			}
@@ -1126,6 +1237,30 @@ class VigilWP_Rescue_Engine {
 		unset( $f );
 	}
 
+	/** The program that a finding is about. */
+	private function code_of( $f ) {
+		$at = 'plugin' === $f['k'] ? $this->env['plugins'] . '/' . $f['n'] . ( empty( $f['x']['at'] ) ? '' : '/' . $f['x']['at'] ) : $this->abs( $f['n'] );
+		return is_file( $at ) ? $this->read( $at ) : '';
+	}
+
+	/** The certain programs that make administrators, as one text. One that writes out the account of a known attack belongs to that attack. */
+	private function makers() {
+		$made = '';
+		foreach ( $this->state['found'] as &$f ) {
+			if ( 'people' === $f['a'] || ! in_array( 'makes_admin', $f['w'], true ) ) {
+				continue;
+			}
+			$code  = $this->code_of( $f );
+			$made .= 2 === $f['s'] ? $code : '';
+			$case  = $this->case_maker( $code );
+			if ( $case ) {
+				$this->hit( $case );
+				$f['w'][] = 'known_family';
+			}
+		}
+		return $made;
+	}
+
 	/** Does this program take that very name out of the list of users? */
 	private function veils( $code, $login ) {
 		return 1 === preg_match( '/user_login[^;]{0,60}(?:!=|<>|NOT\s+IN)[^;]{0,200}[\'"]' . preg_quote( $login, '/' ) . '[\'"]/i', $code );
@@ -1135,10 +1270,10 @@ class VigilWP_Rescue_Engine {
 	private function scan_pages() {
 		$c = &$this->state['cur'];
 		$t = $this->env['prefix'] . 'posts';
-		if ( ! isset( $c['last'] ) ) {
+		if ( ! isset( $c['maybe'] ) ) {
 			$this->connect();
-			$c              = array( 'last' => 0, 'ids' => array(), 'eg' => array(), 'maybe' => array(), 'maybe_eg' => array(), 'topic' => $this->topic() ? 1 : 0 );
-			$c['strangers'] = array();
+			$none = array( 'ids' => array(), 'eg' => array() );
+			$c    = array( 'last' => 0, 'theirs' => $none, 'yours' => $none, 'maybe' => $none, 'topic' => $this->topic() ? 1 : 0, 'strangers' => array() );
 			foreach ( $this->state['found'] as $f ) {
 				if ( 'user' === $f['k'] && 2 === $f['s'] ) {
 					$c['strangers'][] = (int) $f['x']['uid'];
@@ -1166,35 +1301,41 @@ class VigilWP_Rescue_Engine {
 				$name      = $this->is_spam_name( $r['post_name'], $r['post_title'] );
 				$stranger  = in_array( (int) $r['post_author'], $c['strangers'], true );
 				$eg        = array( (int) $r['ID'], $r['post_title'], substr( $r['post_date'], 0, 10 ) );
-				if ( $stranger && ( $hits >= 2 || $name ) || $name && $hits >= 3 ) {
-					$c['ids'][] = (int) $r['ID'];
-					if ( count( $c['eg'] ) < 200 ) {
-						$c['eg'][] = $eg;
-					}
+				if ( $stranger && ( $hits >= 2 || $name ) ) {
+					$in = 'theirs'; // written by somebody who is certain
+				} elseif ( $name && $hits >= 3 ) {
+					$in = 'yours'; // the same words, by one of your own authors
 				} elseif ( $stranger || $name || ( $hits >= 12 && preg_match( '/<a\s[^>]*href=/i', $r['c'] ) ) ) {
-					$c['maybe'][] = (int) $r['ID'];
-					if ( count( $c['maybe_eg'] ) < 200 ) {
-						$c['maybe_eg'][] = $eg;
-					}
+					$in = 'maybe';
+				} else {
+					continue;
+				}
+				$c[ $in ]['ids'][] = (int) $r['ID'];
+				if ( count( $c[ $in ]['eg'] ) < 200 ) {
+					$c[ $in ]['eg'][] = $eg;
 				}
 			}
 			if ( ! $rows || count( $rows ) < 200 ) {
 				$c['last'] = null;
 			}
 		}
-		$n = count( $c['ids'] );
-		if ( $n ) {
-			$this->find( 'pages', 'pages', $c['topic'] || $n < 5 && ! $c['strangers'] ? 1 : 2, (string) $n, array( $c['topic'] ? 'maybe_topic' : 'casino_pages' ), array( 'ids' => $c['ids'], 'eg' => $c['eg'] ) );
-			if ( ! $c['topic'] && $n >= 5 ) {
+		if ( ! isset( $c['own'] ) ) {
+			$c['own'] = 0;
+			$n        = count( $c['yours']['ids'] );
+			$many     = $n >= 30 && $n * 10 >= $this->state['count']['pages']; // a newspaper writes about casinos too, and a clinic about pills
+			foreach ( array( 'theirs' => true, 'yours' => $many, 'maybe' => false ) as $in => $sure ) {
+				if ( $c[ $in ]['ids'] && ! ( $c['topic'] && 'maybe' === $in ) ) {
+					$this->find( 'pages', 'pages', $sure && ! $c['topic'] ? 2 : 1, (string) count( $c[ $in ]['ids'] ), array( $c['topic'] ? 'maybe_topic' : ( 'maybe' === $in ? 'maybe_casino' : 'casino_pages' ) ), $c[ $in ] );
+				}
+			}
+			if ( ! $c['topic'] && ( $many || count( $c['theirs']['ids'] ) >= 5 ) ) {
 				$this->hit( 'casino' );
 			}
 		}
-		if ( $c['maybe'] && ! $c['topic'] ) {
-			$this->find( 'pages', 'pages', 1, (string) count( $c['maybe'] ), array( 'maybe_casino' ), array( 'ids' => $c['maybe'], 'eg' => $c['maybe_eg'] ) );
-		}
 		// Your own pages, with something slipped inside.
-		foreach ( (array) $this->rows( "SELECT ID, post_title, post_type, post_content c FROM `$t` WHERE post_status IN ('publish','future','private') AND post_type<>'revision' AND (post_content LIKE '%<script%' OR post_content LIKE '%display:%none%<a %' OR post_content LIKE '%left:-%<a %' OR post_type IN ('wpcode','elementor_snippet','custom-css-js')) LIMIT 2000" ) as $r ) {
-			if ( in_array( (int) $r['ID'], $c['ids'], true ) ) {
+		$few = $this->few( "SELECT ID, post_title, post_type, post_content c FROM `$t` WHERE ID>{from} AND post_status IN ('publish','future','private') AND post_type<>'revision' AND (post_content LIKE '%<script%' OR post_content LIKE '%display:%none%<a %' OR post_content LIKE '%left:-%<a %' OR post_type IN ('wpcode','elementor_snippet','custom-css-js')) ORDER BY ID LIMIT 20", 'ID', $c['own'] );
+		foreach ( $few as $r ) {
+			if ( in_array( (int) $r['ID'], array_merge( $c['yours']['ids'], $c['theirs']['ids'] ), true ) ) {
 				continue;
 			}
 			if ( in_array( $r['post_type'], array( 'wpcode', 'elementor_snippet', 'custom-css-js' ), true ) ) {
@@ -1210,15 +1351,29 @@ class VigilWP_Rescue_Engine {
 				$this->find( 'pages', 'wash', 2, $r['post_title'] ? $r['post_title'] : '#' . $r['ID'], $why, array( 'pid' => (int) $r['ID'] ) );
 			}
 		}
+		return $few->getReturn();
+	}
+
+	/** The rows of a long answer, twenty at a time: together they may not fit into the memory. $at: the last number, to go on from there. Returns false when the time is up, true at the end. */
+	private function few( $ask, $id, &$at ) {
+		do {
+			if ( $this->left() <= 0 ) {
+				return false;
+			}
+			$rows = (array) $this->rows( str_replace( '{from}', (int) $at, $ask ) );
+			foreach ( $rows as $r ) {
+				$at = (int) $r[ $id ];
+				yield $r;
+			}
+		} while ( 20 === count( $rows ) );
 		return true;
 	}
 
-	/** Settings, timers and the database itself. */
-	private function scan_settings() {
-		$t = $this->env['prefix'] . 'options';
+	/** The settings that say who may come in, and what starts. */
+	private function look_settings() {
 		// Anybody who signs up becomes an administrator.
 		if ( 'administrator' === $this->option( 'default_role' ) ) {
-			$this->find( 'settings', 'set', 2, 'default_role', array( 'everyone_admin' ), array( 'to' => 'subscriber' ) );
+			$this->find( 'settings', 'set', '1' === (string) $this->option( 'users_can_register' ) ? 2 : 1, 'default_role', array( 'everyone_admin' ), array( 'to' => 'subscriber' ) );
 		}
 		foreach ( array( 'siteurl', 'home' ) as $o ) {
 			$h = strtolower( (string) parse_url( (string) $this->option( $o ), PHP_URL_HOST ) ); // phpcs:ignore
@@ -1233,12 +1388,31 @@ class VigilWP_Rescue_Engine {
 				$this->find( 'settings', 'off', 2, $p, array( 'disguised' ), array() );
 			}
 		}
-		foreach ( (array) $this->rows( "SELECT option_id, option_name, SUBSTR(option_value,1,300000) v FROM `$t` WHERE option_value LIKE '%<script%' OR option_value LIKE '%base64_decode%' OR option_value LIKE '%eval(%' OR option_value LIKE '%<?php%' OR option_name LIKE '%wp%hd' OR option_name LIKE 'xjox%' OR option_name LIKE '%notifications' OR option_name LIKE '%pum%plugin%notices%'" ) as $r ) {
+	}
+
+	/** Settings, timers and the database itself. */
+	private function scan_settings() {
+		$t = $this->env['prefix'] . 'options';
+		$c = &$this->state['cur'];
+		if ( ! isset( $c['opt'] ) ) {
+			$c['opt'] = 0;
+			$this->look_settings();
+		}
+		$few = $this->few( "SELECT option_id, option_name, LENGTH(option_value) n, SUBSTR(option_value,1,300000) v FROM `$t` WHERE option_id>{from} AND (option_value LIKE '%<script%' OR option_value LIKE '%base64_decode%' OR option_value LIKE '%eval(%' OR option_value LIKE '%<?php%' OR option_name LIKE '%wp%hd' OR option_name LIKE 'xjox%' OR option_name LIKE '%notifications' OR option_name LIKE '%pum%plugin%notices%' OR option_name LIKE '%sys%integrity%') ORDER BY option_id LIMIT 20", 'option_id', $c['opt'] );
+		foreach ( $few as $r ) {
 			$name = $r['option_name'];
+			if ( $r['n'] > 300000 && $r['n'] < 8000000 && ! preg_match( '/^_(?:site_)?transient_/', $name ) ) { // half a list cannot be opened, and then all of it would go
+				$r['v'] = (string) $this->option( $name );
+			}
 			$case = $this->case_option( $name, $r['v'] );
 			if ( $case ) {
-				$this->hit( $case );
-				$this->find( 'settings', 'forget', 2, $name, array( 'known_family' ), array( 'transient' => 0 === strpos( $name, '_transient_' ) ) );
+				$all  = $this->cases();
+				$wait = $this->asks_about( $case );
+				$sure = ! $wait && ( empty( $all[ $case ]['names'] ) || isset( $this->state['cases'][ $case ] ) ); // when a name is not enough, the rest of that attack must be there too
+				if ( $sure ) {
+					$this->hit( $case );
+				}
+				$this->find( 'settings', 'forget', $sure ? 2 : 1, $name, $sure ? array( 'known_family' ) : ( $wait ? array( 'names_family', 'with_plugin' ) : array( 'names_family' ) ), array( 'transient' => 0 === strpos( $name, '_transient_' ) ) );
 				continue;
 			}
 			if ( preg_match( '/^_(?:site_)?transient_|^(?:wordfence|wf_|itsec|aiowps|sucuriscan|vigilwp_|clavigil_|rewrite_rules|cron$|recovery_keys)/', $name ) ) {
@@ -1254,9 +1428,12 @@ class VigilWP_Rescue_Engine {
 			if ( is_string( $r['v'] ) && preg_match( '/<\?php|ev[a]l\s*\(/i', $r['v'] ) ) {
 				list( $score, $why ) = VigilWP_Rescue_Judge::code( ( false === strpos( $r['v'], '<?' ) ? '<?php ' : '' ) . $r['v'] );
 				if ( $score >= VigilWP_Rescue_Judge::ASK ) {
-					$this->find( 'settings', 'forget', $score >= VigilWP_Rescue_Judge::SURE ? 2 : 1, $name, $why, array() );
+					$this->find( 'settings', 'forget', $score >= VigilWP_Rescue_Judge::SURE ? 2 : 1, $name, $why, $this->guilty_keys( $v ) );
 				}
 			}
+		}
+		if ( ! $few->getReturn() ) {
+			return false;
 		}
 		// Code kept by the "Code Snippets" plugin.
 		foreach ( (array) $this->rows( "SELECT id, name, code FROM `{$this->env['prefix']}snippets` WHERE active=1 LIMIT 500", true ) as $r ) {
@@ -1293,6 +1470,7 @@ class VigilWP_Rescue_Engine {
 	}
 
 	private function scan_end() {
+		$this->doubt();
 		// A timer that nobody recognizes is often what an honest plugin left behind. It only counts beside something certain.
 		$sick = array_filter( $this->state['found'], function ( $f ) {
 			return 2 === $f['s'] && array( 'timer_alone' ) !== $f['w'];
@@ -1302,12 +1480,62 @@ class VigilWP_Rescue_Engine {
 				return array( 'timer_alone' ) !== $f['w'];
 			} ) );
 		}
+		foreach ( $this->load( 'skip' ) as $path => $mark ) { // a program that stopped us: the owner must hear about it
+			if ( is_string( $path ) && $mark === $this->mark( $path ) ) {
+				$this->note( 'passed_over', $this->rel( $path ) );
+			}
+		}
 		$order = array( 'rules' => 0, 'config' => 1, 'alone' => 2, 'plugins' => 3, 'root' => 4, 'core' => 5, 'themes' => 6, 'uploads' => 7, 'folders' => 8, 'people' => 9, 'settings' => 10, 'pages' => 11 );
 		usort( $this->state['found'], function ( $a, $b ) use ( $order ) {
 			return $order[ $a['a'] ] === $order[ $b['a'] ] ? $a['id'] - $b['id'] : $order[ $a['a'] ] - $order[ $b['a'] ];
 		} );
 		$this->state['scan_took'] = round( $this->state['took'] + microtime( true ) - $this->t0, 1 );
 		return true;
+	}
+
+	/**
+	 * A program that only makes an administrator is also what guides teach to owners who lost their password, and what some agencies do.
+	 * Some owners close their sign-in page themselves. When nothing stronger is certain on this site, both are a question, and so are the
+	 * people whom only clues accuse.
+	 */
+	private function doubt() {
+		$weak = array();
+		foreach ( $this->state['found'] as $i => $f ) {
+			if ( 2 !== $f['s'] || array( 'timer_alone' ) === $f['w'] ) {
+				continue;
+			}
+			if ( 'user' === $f['k'] ? array_intersect( array( 'known_family', 'hidden_from_you' ), $f['w'] )
+				: empty( $f['x']['own'] ) && ( ! in_array( 'makes_admin', $f['w'], true ) || array_diff( $f['w'], self::GUIDE ) || in_array( $f['a'], array( 'uploads', 'folders' ), true ) ) ) {
+				return; // something stronger
+			}
+			$weak[] = $i;
+		}
+		foreach ( $weak as $i ) {
+			$this->state['found'][ $i ]['s']   = 1;
+			$this->state['found'][ $i ]['w'][] = 'agency_maybe';
+		}
+	}
+
+	/** In a list such as the widgets, only the guilty entries go. Nothing: the whole setting goes. */
+	private function guilty_keys( $list ) {
+		$keys = array();
+		foreach ( is_array( $list ) ? $list : array() as $k => $one ) {
+			list( $score ) = VigilWP_Rescue_Judge::code( '<?php ?>' . serialize( $one ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+			if ( $score >= VigilWP_Rescue_Judge::ASK ) {
+				$keys[] = $k;
+			}
+		}
+		return $keys && array_diff_key( $list, array_flip( $keys ), array( '_multiwidget' => 1 ) ) ? array( 'keys' => $keys ) : array();
+	}
+
+	/** Is a plugin with the name of this attack still a question? Then its settings are one too: they go together, or not at all. */
+	private function asks_about( $case ) {
+		foreach ( $this->state['found'] as $f ) {
+			if ( 1 === $f['s'] && 'plugin' === $f['k'] && $case === $this->case_plugin( $f['n'], isset( $f['x']['title'] ) ? $f['x']['title'] : '' ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/* ------------------------------------------------------------------ how it reads things */
@@ -1320,7 +1548,8 @@ class VigilWP_Rescue_Engine {
 		if ( null === $good ) {
 			list( $score, $why ) = preg_match( '/\.js$/i', $file ) ? VigilWP_Rescue_Judge::script( $code ) : VigilWP_Rescue_Judge::code( $code );
 			if ( $score >= VigilWP_Rescue_Judge::ASK ) {
-				$this->find( $area, null !== VigilWP_Rescue_Judge::cut( $code ) ? 'cut' : 'file', 1, $this->rel( $file ), $why, $x + $this->facts( $file ) );
+				$how = $this->how( $code, true );
+				$this->find( $area, 'file' === $how ? 'file' : 'cut', 1, $this->rel( $file ), $why, $x + ( 'careful' === $how ? self::CAREFUL : array() ) + $this->facts( $file ) );
 			}
 			return;
 		}
@@ -1344,7 +1573,16 @@ class VigilWP_Rescue_Engine {
 			}
 		}
 		$why[] = 'changed';
-		$this->find( $area, 'original', $score >= VigilWP_Rescue_Judge::ASK ? 2 : 1, $this->rel( $file ), $why, $x + array( 'eg' => substr( trim( $new ), 0, 400 ) ) + $this->facts( $file ) );
+		$sure  = $score >= VigilWP_Rescue_Judge::SURE;
+		$x    += array( 'eg' => substr( trim( $new ), 0, 400 ) ) + $this->facts( $file );
+		if ( $score >= VigilWP_Rescue_Judge::ASK && ! preg_match( '/\.js$/i', $file ) && strlen( $code ) <= self::MOST ) { // the lines that the owner wrote into this file must stay
+			$rest = VigilWP_Rescue_Judge::cut( $code, $sure ? VigilWP_Rescue_Judge::SURE : VigilWP_Rescue_Judge::ASK );
+			if ( null !== $rest && '' !== trim( implode( '', array_diff( $norm( $rest ), $norm( $good ) ) ) ) && ! array_diff( array_intersect( $norm( $good ), $norm( $code ) ), $norm( $rest ) ) ) {
+				$this->find( $area, 'cut', $sure ? 2 : 1, $this->rel( $file ), $why, ( $sure ? array() : self::CAREFUL ) + $x );
+				return;
+			}
+		}
+		$this->find( $area, 'original', $sure ? 2 : 1, $this->rel( $file ), $why, $x );
 	}
 
 	/** Which program does this line start before the site? null when it is none, or a security plugin's own. */
@@ -1356,7 +1594,7 @@ class VigilWP_Rescue_Engine {
 
 	/** Rules of the web server and of PHP. */
 	private function look_rules( $path ) {
-		$text = $this->read( $path, 262144 );
+		$text = $this->read( $path, self::RULES );
 		$rel  = $this->rel( $path );
 		if ( preg_match_all( '/auto_(?:prepend|append)_file\s*[= ]\s*["\']?([^"\'\r\n]+)/i', $text, $m ) ) {
 			foreach ( $m[1] as $target ) {
@@ -1366,7 +1604,7 @@ class VigilWP_Rescue_Engine {
 				}
 				$sure = $this->first( $full );
 				$this->find( 'rules', 'unload', $sure, $rel, array( 'runs_first' ), array( 'target' => $this->rel( $full ) ) + $this->facts( $path ) );
-				if ( is_file( $full ) && ! $this->skipped( $full ) ) {
+				if ( is_file( $full ) && ! $this->skipped( $full ) && ! $this->in_plugin( $full ) && ! $this->untouched( $full ) ) {
 					$this->find( 'rules', 'file', $sure, $this->rel( $full ), array( 'runs_first' ), $this->facts( $full, $this->read( $full ) ) );
 				}
 			}
@@ -1382,8 +1620,16 @@ class VigilWP_Rescue_Engine {
 			if ( in_array( 'locks_owner_out', $why, true ) ) {
 				$this->state['shut'][ $same ] = 1; // the burglar puts the same rules in many folders
 			}
-			$this->find( 'rules', 'rules', 2, $rel, $why, array( 'at' => $at ) + $this->facts( $path ) );
+			$own = array( 'locks_owner_out' ) === $why && ! VigilWP_Rescue_Judge::rules( $text, $this->env['host'] )[1]; // closed, but not in the words of a known attack: see doubt()
+			$this->find( 'rules', 'rules', 2, $rel, $why, array( 'at' => $at ) + ( $own ? array( 'own' => 1 ) : array() ) + $this->facts( $path ) );
 		}
+	}
+
+	/** Is this one of WordPress's own files, exactly as WordPress.org gives it? */
+	private function untouched( $full ) {
+		$sums = (array) $this->core();
+		$in   = $this->rel( $full );
+		return isset( $sums[ $in ] ) && self::official( $full, array( $sums[ $in ] ), true );
 	}
 
 	/** Whose programs do these server rules govern? */
@@ -1395,32 +1641,12 @@ class VigilWP_Rescue_Engine {
 		if ( 0 !== strpos( $this->root, $in ) ) {
 			return '';
 		}
-		return VigilWP_Rescue_Judge::opens( $this->read( $this->root . 'wp-admin/.htaccess', 262144 ) ) ? 'front' : 'root';
+		return VigilWP_Rescue_Judge::opens( $this->read( $this->root . 'wp-admin/.htaccess', self::RULES ) ) ? 'front' : 'root';
 	}
 
 	/** Takes planted programs and hidden links out of a text, and leaves the text. */
 	private function wash( $html ) {
-		$why = array();
-		$new = preg_replace_callback( '/<script\b[^>]*>(.*?)<\/script\s*>/is', function ( $m ) use ( &$why ) {
-			list( $score, $w ) = VigilWP_Rescue_Judge::script( $m[0] );
-			if ( $score >= VigilWP_Rescue_Judge::SURE ) {
-				$why = array_merge( $why, $w );
-				return '';
-			}
-			return $m[0];
-		}, $html );
-		$new = null === $new ? $html : $new;
-		if ( $this->topic() ) { // there, a folded text about games is an ordinary text
-			return array( $new, array_values( array_unique( $why ) ) );
-		}
-		$two = preg_replace_callback( '/<(div|span|p|ul|section)\b[^>]*style\s*=\s*["\'][^"\']*(?:display\s*:\s*none|(?:left|top|text-indent)\s*:\s*-\d{3,}|font-size\s*:\s*0(?!\.)|(?:max-)?height\s*:\s*[01](?:px)?\s*[;"\'])[^>]*>((?:(?!<\1\b).)*?)<\/\1\s*>/is', function ( $m ) use ( &$why ) {
-			if ( preg_match( '/<a\s[^>]*href\s*=/i', $m[2] ) && preg_match( VigilWP_Rescue_Judge::SPAM, strip_tags( $m[2] ) . ' ' . preg_replace( '/[\-_\/.]/', ' ', $m[2] ) ) ) { // phpcs:ignore
-				$why[] = 'hidden_links';
-				return '';
-			}
-			return $m[0];
-		}, $new );
-		return array( null === $two ? $new : $two, array_values( array_unique( $why ) ) );
+		return VigilWP_Rescue_Judge::wash( $html, ! $this->topic() );
 	}
 
 	/** The same through a list of settings. */
@@ -1428,6 +1654,13 @@ class VigilWP_Rescue_Engine {
 		if ( is_string( $v ) ) {
 			if ( false === stripos( $v, '<' ) ) {
 				return $v;
+			}
+			if ( preg_match( '/^(?:[aOCE]:\d+:|s:\d+:")/', $v ) ) { // some plugins pack a list themselves before they save it: a word less inside, and nobody can open it any more
+				$in  = $this->unpack( $v );
+				$w   = array();
+				$in  = null === $in ? null : $this->wash_all( $in, $w );
+				$why = array_values( array_unique( array_merge( $why, $w ) ) );
+				return $w ? serialize( $in ) : $v; // phpcs:ignore
 			}
 			list( $new, $w ) = $this->wash( $v );
 			$why             = array_values( array_unique( array_merge( $why, $w ) ) );
@@ -1468,7 +1701,7 @@ class VigilWP_Rescue_Engine {
 	private function first( $path ) {
 		$name          = str_replace( '\\', '/', $path );
 		list( $score ) = VigilWP_Rescue_Judge::code( $this->read( $path ) );
-		return $score >= VigilWP_Rescue_Judge::ASK || ! preg_match( self::PHP, $name ) || preg_match( '#/\.|/uploads/|/cache/|/te?mp/|/fonts?/|/images?/#i', $name ) ? 2 : 1;
+		return $score >= VigilWP_Rescue_Judge::ASK || ! preg_match( '/\.(?:php\d?|phtml|inc)$/i', $name ) || preg_match( '#/\.|/uploads/|/cache/|/te?mp/|/fonts?/|/images?/#i', $name ) ? 2 : 1;
 	}
 
 	/** Security plugins that also start before the site. */
@@ -1502,9 +1735,19 @@ class VigilWP_Rescue_Engine {
 		return $score < VigilWP_Rescue_Judge::ASK;
 	}
 
+	/** Certain? A program that is only hard to read may be a paid one that protects its licence. */
+	private function sure( $score, array $why ) {
+		return $score >= VigilWP_Rescue_Judge::SURE && array( 'scrambled' ) !== array_values( array_diff( $why, array( 'never_in_plugin', 'never_in_theme' ) ) );
+	}
+
 	/** Is it proven? Hiding alone is not: some agencies hide their own plugin. Hiding and something else is. */
 	private function proven( $score, $why, $hidden ) {
-		return $score >= VigilWP_Rescue_Judge::SURE || $hidden && $score >= VigilWP_Rescue_Judge::ASK && array_diff( $why, array( 'hides_person', 'hides_plugin', 'hidden_from_you', 'known_name', 'names_family' ) );
+		return $this->sure( $score, $why ) || $hidden && $score >= VigilWP_Rescue_Judge::ASK && array_diff( $why, array( 'hides_person', 'hides_plugin', 'visitors_only', 'hidden_from_you', 'known_name', 'names_family' ) );
+	}
+
+	/** Does this program pose as a picture, or hide behind a dot? Nobody honest does that. ".inc" and ".bak" are honest habits. */
+	private function poses( $name ) {
+		return 1 === preg_match( '/\.(?:ico|jpe?g|png|gif|bmp|webp|suspected)$|^\./i', $name );
 	}
 
 	/** A calm program under another kind of name: ".inc" is an honest habit, and a ".txt" can quote a program. A picture never does. */
@@ -1520,11 +1763,11 @@ class VigilWP_Rescue_Engine {
 	/** A picture or a text that is really a program. */
 	private function carries_php( $path ) {
 		$name = basename( $path );
-		if ( '.' !== $name[0] && ! preg_match( '/\.(?:ico|jpe?g|png|gif|bmp|webp|txt|log|dat|tmp|bak|suspected|css|zip|inc|module)$|^[^.]+$/i', $name ) ) {
+		if ( $this->is_data( $path ) || '.' !== $name[0] && ! preg_match( '/\.(?:ico|jpe?g|png|gif|bmp|webp|txt|log|dat|tmp|bak|suspected|css|zip|inc|module)$|^[^.]+$/i', $name ) ) {
 			return false;
 		}
 		$size = @filesize( $path ); // phpcs:ignore
-		if ( ! $size || preg_match( self::PACKED, $name ) || ( $size > 3145728 && ! preg_match( '/\.ico$/i', $name ) ) ) {
+		if ( ! $size || preg_match( self::PACKED, $name ) || ( $size > self::MOST && ! preg_match( '/\.ico$/i', $name ) ) ) {
 			return false;
 		}
 		$head = $this->read( $path, preg_match( '/\.(?:ico|suspected)$|^\./i', $name ) ? 262144 : 2048 );
@@ -1580,7 +1823,7 @@ class VigilWP_Rescue_Engine {
 		if ( ! empty( $w['done'] ) ) {
 			return true;
 		}
-		$skip = array_flip( $this->load( 'skip' ) );
+		$skip = $this->load( 'skip' );
 		$mine = rtrim( $this->dir, '/' );
 		while ( null !== $w['cur'] || $w['dirs'] ) {
 			if ( null === $w['cur'] ) {
@@ -1600,7 +1843,7 @@ class VigilWP_Rescue_Engine {
 					continue;
 				}
 				$path = $dir . '/' . $list[ $i ];
-				if ( is_link( $path ) ) {
+				if ( is_link( $path ) || $this->is_data( $path ) ) {
 					continue;
 				}
 				if ( is_dir( $path ) ) {
@@ -1610,7 +1853,7 @@ class VigilWP_Rescue_Engine {
 					continue;
 				}
 				$this->now = $path;
-				if ( ! isset( $skip[ $path ] ) ) {
+				if ( ! isset( $skip[ $path ] ) || $skip[ $path ] !== $this->mark( $path ) ) {
 					$each( $path, $list[ $i ] );
 				}
 			}
@@ -1622,7 +1865,8 @@ class VigilWP_Rescue_Engine {
 	}
 
 	private function skipped( $path ) {
-		return in_array( $path, $this->load( 'skip' ), true ) || ( '' !== $this->env['self'] && 0 === strpos( $path, $this->env['self'] . '/' ) );
+		$skip = $this->load( 'skip' );
+		return isset( $skip[ $path ] ) && $skip[ $path ] === $this->mark( $path ) || ( '' !== $this->env['self'] && 0 === strpos( $path, $this->env['self'] . '/' ) );
 	}
 
 	/** The name and version that a plugin gives itself. */
@@ -1736,6 +1980,21 @@ class VigilWP_Rescue_Engine {
 
 	private function case_user( $login, $mail ) {
 		return $this->case_match( 'people', $login . ' ' . $mail );
+	}
+
+	/** The attack whose exact account stands in this program. Addresses with a number don't count: an honest one can look like them by chance. */
+	private function case_maker( $code ) {
+		preg_match_all( '/[\'"]([^\'"\s]{3,60})[\'"]/', $code, $m );
+		$words = array_slice( array_unique( array_map( 'strtolower', $m[1] ) ), 0, 2000 );
+		foreach ( array_slice( preg_grep( '/^[^@\d]+@[^@]+$/', $words ), 0, 50 ) as $mail ) {
+			foreach ( $words as $login ) {
+				$case = $this->case_user( $login, $mail );
+				if ( $case ) {
+					return $case;
+				}
+			}
+		}
+		return null;
 	}
 
 	private function case_option( $name, $value ) {
@@ -2092,7 +2351,7 @@ class VigilWP_Rescue_Engine {
 		return '' !== $r && ( '/' === $r[0] || preg_match( '/^[a-z]:\//i', $r ) ) ? $r : $this->root . $r;
 	}
 
-	private function read( $path, $max = 3145728 ) {
+	private function read( $path, $max = self::MOST ) {
 		$s = @file_get_contents( $path, false, null, 0, $max ); // phpcs:ignore
 		return false === $s ? '' : $s;
 	}
@@ -2103,10 +2362,15 @@ class VigilWP_Rescue_Engine {
 		return is_array( $v ) ? $this->exact( $v, true ) : array();
 	}
 
+	/** Answers false when the disk does not take it. The old one is still there then. */
 	private function save( $name, $value ) {
 		$f = $this->dir . $name . '.php';
-		file_put_contents( $f . '.new.php', self::SHUT . json_encode( $this->exact( $value ), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR ) ); // phpcs:ignore
-		rename( $f . '.new.php', $f ); // phpcs:ignore
+		$s = self::SHUT . json_encode( $this->exact( $value ), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR );
+		if ( strlen( $s ) === @file_put_contents( $f . '.new.php', $s ) && @rename( $f . '.new.php', $f ) ) { // phpcs:ignore
+			return true;
+		}
+		@unlink( $f . '.new.php' ); // phpcs:ignore
+		return false;
 	}
 
 	/** JSON holds clean text only, and a hacker can give a file a name that isn't: such a name is kept byte for byte. */
@@ -2124,7 +2388,7 @@ class VigilWP_Rescue_Engine {
 		if ( $back ) {
 			return 0 === strncmp( $v, "\1b64:", 5 ) ? base64_decode( substr( $v, 5 ) ) : $v; // phpcs:ignore
 		}
-		return preg_match( '//u', $v ) ? $v : "\1b64:" . base64_encode( $v ); // phpcs:ignore
+		return preg_match( '//u', $v ) && 0 !== strncmp( $v, "\1b64:", 5 ) ? $v : "\1b64:" . base64_encode( $v ); // phpcs:ignore
 	}
 
 	private function unpack( $s ) {
@@ -2172,11 +2436,17 @@ class VigilWP_Rescue_Engine {
 		$c = mysqli_init();
 		$c->options( MYSQLI_OPT_CONNECT_TIMEOUT, 8 );
 		if ( @$c->real_connect( '' === $host ? 'localhost' : $host, $d['user'], $d['pass'], $d['name'], $port ? $port : 3306, $sock, isset( $d['flags'] ) ? (int) $d['flags'] : 0 ) ) { // phpcs:ignore
-			@$c->set_charset( empty( $d['charset'] ) ? 'utf8mb4' : $d['charset'] ); // phpcs:ignore
+			$set = empty( $d['charset'] ) || preg_match( '/^utf8(?:mb3)?$/i', $d['charset'] ) ? 'utf8mb4' : $d['charset']; // for MySQL, "utf8" has no emoji: they would come back as "?", and be written like that
+			@$c->set_charset( $set ) || @$c->set_charset( $d['charset'] ); // phpcs:ignore
 			$c->query( "SET SESSION sql_mode=''" );
 			$this->db = $c;
 		}
 		return $this->db;
+	}
+
+	/** Is this the file that holds the whole database (SQLite), or one of the notes beside it? A page that speaks of "<?php" makes no program of it. */
+	private function is_data( $path ) {
+		return $this->lite() && preg_match( '/^' . preg_quote( str_replace( '\\', '/', $this->env['db']['file'] ), '/' ) . '(?:-(?:wal|shm|journal))?$/', str_replace( '\\', '/', $path ) );
 	}
 
 	/** Does this site keep its whole database in one file (SQLite)? */

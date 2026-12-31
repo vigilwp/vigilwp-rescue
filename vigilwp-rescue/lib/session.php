@@ -42,7 +42,7 @@ class VigilWP_Rescue_Session {
 		}
 		$key  = bin2hex( random_bytes( 32 ) );
 		$salt = bin2hex( random_bytes( 16 ) );
-		$body = self::cover( json_encode( $env ), hex2bin( $key ), $salt ); // phpcs:ignore
+		$body = self::cover( serialize( $env ), hex2bin( $key ), $salt ); // phpcs:ignore -- JSON holds clean text only, and a hacker chooses the names of the plugins that are in here.
 		$ok   = @file_put_contents( $dir . 'session.php', self::SHUT . json_encode( array( // phpcs:ignore
 			'hash'  => hash( 'sha256', $key ),
 			'until' => time() + self::LIFE,
@@ -72,7 +72,8 @@ class VigilWP_Rescue_Session {
 			$s['until'] = time() + self::LIFE;
 			@file_put_contents( $dir . 'session.php', self::SHUT . json_encode( $s ) ); // phpcs:ignore
 		}
-		return json_decode( self::cover( $body, hex2bin( $key ), $s['salt'] ), true );
+		$env = @unserialize( self::cover( $body, hex2bin( $key ), $s['salt'] ), array( 'allowed_classes' => false ) ); // phpcs:ignore -- ours: the seal was checked above.
+		return is_array( $env ) ? $env : 'key';
 	}
 
 	/** Locks or unlocks a text: the same operation both ways. */

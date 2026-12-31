@@ -4,7 +4,7 @@ Tags: malware, hacked, security, hidden admin, cleanup
 Requires at least: 5.6
 Tested up to: 7.2
 Requires PHP: 7.2
-Stable tag: 1.2.4
+Stable tag: 1.2.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -108,6 +108,31 @@ Change your hosting password and your WordPress password, update everything, and
 Yes. The whole tool is free, with no locked button. VigilWP sells monitoring and cleanups done by a person.
 
 == Changelog ==
+
+= 1.2.5 =
+* Repaired: a cleaning could stop a website whose theme is not on WordPress.org. The tool could take a planted function out and leave the line that starts it, and PHP 8 then stopped every page. The two now go together, or you are asked. When another file may still call the function, an empty one stays in its place.
+* Repaired: a cleaning could take honest lines along with the planted ones, such as a title beside a hackers' tag, the name of a plugin above a planted line, or an honest function that somebody had written a planted line into. Now only the planted lines go. When they cannot be told apart, you are asked.
+* Repaired: on a site that keeps its database in one SQLite file, a cleaning could take that file away when a page or a widget contained PHP. The tool no longer touches that file.
+* Repaired: a cleaning cut off the end of a program longer than 3 MB, or of server rules longer than 256 KB. The tool now leaves a file alone when it did not read all of it.
+* Repaired: from the command line, and when you come in without your password, a cleaning could turn every emoji into "?" and lose all widgets. It happened when `wp-config.php` says "utf8". From the dashboard, it did not.
+* Repaired: "Put everything back" forgot links and empty folders, could not write read-only files, and lost sight of pages when the database was away for a moment. Now everything returns as it was.
+* Repaired: a closed folder, a full disk or one odd sign in the name of a plugin could stop the tool, sometimes for good.
+* Repaired: the tool only looked at the first 2,000 posts that contain a script. Now it looks at all of them.
+* Safer: Google's numbers or your menu can stand in the same script as planted lines. In your pages and settings, only the planted lines go. In a file of your theme, you are asked first.
+* Safer: when somebody changed an official file of a theme or a plugin, your own lines in it stay, and only the planted ones go.
+* If an earlier version took too much away, update, then press "Put everything back". It works as long as the copies are there.
+* New: knows the hack that makes a hidden administrator called "sys_maint" again at every visit, from public reports of August to October 2026. It takes out the lines in the theme, then the account, then the settings that go with it.
+* New: knows two more programs by the names that public reports give: a loader that fetches hackers' scripts through a blockchain, and the fake plugin "Security Sentinel".
+* New: knows the attack on visitors' iPhones (DarkSword). It takes out the folder `wp-includes/js/analystic`, in which Ohey found the attack's whole program, and names the two addresses that hidden frames load it from. It does not read every script file (.js) of your theme and your paid plugins yet: search those for the words on our page about this attack.
+* New: asks about a plugin called "Upload Organizer", which the maker of Popup Maker names in his report about the attack of December 2026.
+* New: a plugin folder with the name of a paid plugin and a number behind it, such as "divi-builder-54", is now a question, unless WordPress.org knows it. Hackers use such names.
+* Fairer: lines that only make an administrator are also what guides teach to owners who lost their password, and what some agencies do. When nothing else on the site is certain, the tool now asks you first, about the lines and about the account.
+* Fairer: when you answer "No, take it out" about the functions.php of your theme, only the doubtful lines go. If that is not possible, the tool says so before you answer.
+* Fairer: many honest habits are now a question, or nothing at all: an agency that hides its account or its helper, practice accounts at example.com, articles about casinos or pills, a sign-in link by e-mail, a list for the accountant behind a long key, old lines of Google Analytics, a paid plugin with a scrambled licence, server rules that protect your pictures. An account with a technical name, made in the same minutes as a planted program, is a question too.
+* In a list of widgets, only the planted one goes.
+* When a part of your site could not be checked, the first line on the screen now says so.
+* What changed between the look and the cleaning is looked at once more, and left alone when it is calm.
+* When the tool cannot finish reading a file, it now names it. Before, it passed over it without a word.
 
 = 1.2.4 =
 * Safer: the files of WordPress, of its plugins and of its themes are now compared by their SHA-256 fingerprints. Until now the tool used MD5, an old kind that a very determined person can fool. WordPress.org has no SHA-256 list for WordPress itself, so the tool reads the official package instead: 13 to 27 MB, only the first time. When the connection is too slow for that, it uses the old list and tells you so.

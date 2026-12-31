@@ -11,6 +11,10 @@
 		history.replaceState(null, '', here);
 	}
 	try { site = JSON.parse(sessionStorage.getItem(slot + 'u') || '{}'); } catch (e) {}
+	['admin', 'login'].forEach(function (k) { /* they came from WordPress, where a planted program could still change them: a password is only asked for at home */
+		var top = /^(.*?\/)wp-(?:content|admin)\//.exec(location.pathname);
+		if (site[k] && site[k].indexOf(location.origin + '/') !== 0) { site[k] = (top ? top[1] : '/') + (k === 'login' ? 'wp-login.php' : 'wp-admin/'); }
+	});
 
 	function el(tag, props, kids) {
 		var n = document.createElement(tag);
@@ -137,13 +141,13 @@
 		return card;
 	}
 	function askCard(f) {
-		var q = f.k === 'user' ? T.q_user : f.k === 'plugin' ? T.q_plugin : f.k === 'pages' ? fill(T.q_pages, num(f.x.ids.length)) : f.k === 'file' ? T.q_file : T.q_other;
+		var q = f.k === 'user' ? T.q_user : f.k === 'plugin' ? T.q_plugin : (f.w || []).indexOf('makes_admin') > -1 ? T.q_maker : f.k === 'pages' ? fill(T.q_pages, num(f.x.ids.length)) : f.k === 'file' ? T.q_file : f.k === 'role' ? T.q_role : f.k === 'set' ? T.q_set : T.q_other;
 		var yes = el('button', { cls: 'plain', 'aria-pressed': 'false', text: f.k === 'user' ? T.q_user_yes : T.q_yes }), no = el('button', { cls: 'plain', 'aria-pressed': 'false', text: f.k === 'user' ? T.q_user_no : T.q_no });
 		function set(v) { answers[f.id] = v; yes.setAttribute('aria-pressed', v === false); no.setAttribute('aria-pressed', v === true); }
 		yes.addEventListener('click', function () { set(false); });
 		no.addEventListener('click', function () { set(true); });
 		if (f.id in answers) { set(answers[f.id]); }
-		return el('div', { cls: 'card ask' }, [el('h2', { text: q }), el('div', { cls: 'name', text: f.k === 'pages' ? '' : label(f) }), details(f) ? el('div', { cls: 'why', text: details(f) }) : null, el('div', { cls: 'why', text: why(f) }), pagesList(f), el('div', { cls: 'acts' }, [yes, no])]);
+		return el('div', { cls: 'card ask' }, [el('h2', { text: q }), el('div', { cls: 'name', text: f.k === 'pages' ? '' : label(f) }), details(f) ? el('div', { cls: 'why', text: details(f) }) : null, el('div', { cls: 'why', text: why(f) }), f.k === 'cut' || f.k === 'original' ? el('div', { cls: 'why', text: f.k === 'cut' ? T.q_lines : T.q_original }) : null, pagesList(f), el('div', { cls: 'acts' }, [yes, no])]);
 	}
 	function group(title, list, card, folded) {
 		if (!list.length) { return null; }
@@ -179,7 +183,8 @@
 		var head = [], pick = function (ks) { return sure.filter(function (f) { return ks.indexOf(f.k) > -1; }); };
 		if (veiled.length) { head.push(el('h1', { text: veiled.length === 1 ? T.hides_h1 : fill(T.hides_hn, num(veiled.length)) })); }
 		if (total > hidden.length) { head.push(el(veiled.length ? 'h2' : 'h1', { text: total === 1 ? T.found_h1 : fill(T.found_hn, num(total)) })); }
-		if (!total && !veiled.length && !more) { head.push(el('h1', { text: maybe ? (maybe === 1 ? T.maybe_h1 : fill(T.maybe_hn, num(maybe))) : T.clean_h }), maybe ? null : p(T.clean_p, 'soft')); }
+		var unread = (r.notes || []).some(function (n) { return /^(?:no_database|no_core_list|passed_over)$/.test(n[0]); });
+		if (!total && !veiled.length && !more) { head.push(el('h1', { text: maybe ? (maybe === 1 ? T.maybe_h1 : fill(T.maybe_hn, num(maybe))) : unread ? T.unread_h : T.clean_h }), maybe ? null : p(unread ? T.unread_p : T.clean_p, 'soft'), unread ? notes(r) : null); }
 		Object.keys(r.cases || {}).forEach(function (c) { if (r.cases[c] === 'found' && T.case[c]) { head.push(p(T.case[c])); } });
 		var hit = Object.keys(r.cases || {}).some(function (c) { return r.cases[c] === 'found'; });
 		if (updates(r)) { head.push(el('div', { cls: 'card ask' }, [p(fill(hit ? T.update_now : T.exposed, updates(r))), door(r)])); }
@@ -196,7 +201,7 @@
 			group(T.g_programs, pick(['file', 'plugin', 'original', 'cut', 'rules', 'unload', 'folder', 'snippet', 'off']), sureCard, 1),
 			group(T.g_pages, pick(['pages', 'wash']), sureCard, 1),
 			group(T.g_settings, pick(['washopt', 'forget', 'set', 'timer', 'trigger']), sureCard, 1),
-			notes(r), total || more ? null : proof(), total || more ? null : offer(), foot(r)
+			unread && !total && !veiled.length && !more ? null : notes(r), total || more ? null : proof(), total || more ? null : offer(), foot(r)
 		]));
 		if (me.length && veiled.length) { app.appendChild(p(T.me + (L === 'fr' ? '\u00a0: ' : ': ') + me[0].n, 'soft')); }
 		window.scrollTo(0, 0);
@@ -269,7 +274,7 @@
 			el('h1', { text: left ? T.almost_h : T.done_h }), p(fill(n === 1 ? T.done_1 : T.done_p, num(n), String(r.spent).replace('.', L === 'fr' ? ',' : '.'))), odd ? p(T.done_slow) : state,
 			back.length ? el('div', { cls: 'card bad' }, [p(T.came_back), el('code', { text: back.join(', ') })]) : null,
 			stuck && stuck.length ? el('div', { cls: 'card ask' }, [p(T.stuck), el('code', { text: stuck.map(label).join(', ') })]) : null,
-			r.failed && r.failed.length ? el('div', { cls: 'card ask' }, [p(fill(T.failed, r.failed.length))]) : null,
+			r.failed && r.failed.length ? el('div', { cls: 'card ask' }, [p(fill(T.failed, r.failed.length)), el('code', { text: r.found.filter(function (f) { return r.failed.indexOf(f.id) > -1; }).map(label).join(', ') })]) : null,
 			open.length ? el('div', { cls: 'card ask' }, [p(open.length === 1 ? T.open_1 : fill(T.open_n, num(open.length))), el('button', { cls: 'plain', text: T.open_go, on: function () { results(r, 1); } })]) : null,
 			fresh && tidied === false ? el('div', { cls: 'card ask' }, [p(T.cache_hand)]) : null,
 			r.door ? way(r) : locks(r),

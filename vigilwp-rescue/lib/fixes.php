@@ -7,6 +7,8 @@
  */
 trait VigilWP_Rescue_Fixes {
 
+	private $doors = array(); // the rights that folders get back at the end
+
 	/* ------------------------------------------------------------------ cleaning */
 
 	private function clean_start() {
@@ -37,7 +39,7 @@ trait VigilWP_Rescue_Fixes {
 			$at = $this->state['cleaning'][ $i ];
 			$f  = $this->state['found'][ $at ];
 			$do = 'fix_' . $f['k'];
-			$ok = method_exists( $this, $do ) ? $this->$do( $f ) : false;
+			$ok = method_exists( $this, $do ) && $this->still( $f ) ? $this->$do( $f ) : false;
 			if ( null === $ok ) { // not finished: go on at the next step
 				$c['i'] = $i;
 				$this->closed( true );
@@ -51,6 +53,20 @@ trait VigilWP_Rescue_Fixes {
 			}
 		}
 		return true;
+	}
+
+	/** Is it still what we looked at? Days may lie in between, and somebody may have repaired it meanwhile. */
+	private function still( $f ) {
+		$at = 'plugin' === $f['k'] ? $this->env['plugins'] . '/' . $f['n'] . ( empty( $f['x']['at'] ) ? '' : '/' . $f['x']['at'] ) : $this->abs( $f['n'] );
+		if ( ! in_array( $f['k'], array( 'file', 'plugin' ), true ) || ! isset( $f['x']['time'] ) || ! is_file( $at ) || filesize( $at ) === $f['x']['size'] && filemtime( $at ) === $f['x']['time'] || array_intersect( $f['w'], array( 'known_family', 'never_in_wordpress', 'runs_first' ) ) ) {
+			return true;
+		}
+		list( $score ) = VigilWP_Rescue_Judge::code( $this->read( $at ) );
+		if ( $score >= VigilWP_Rescue_Judge::ASK ) {
+			return true;
+		}
+		$this->note( 'changed_since', $f['n'] );
+		return false;
 	}
 
 	private function clean_after() {
@@ -74,7 +90,7 @@ trait VigilWP_Rescue_Fixes {
 			$path = 'plugin' === $f['k'] ? $this->env['plugins'] . '/' . $f['n'] : $this->abs( $f['n'] );
 			clearstatcache();
 			if ( 'rules' === $f['k'] ) {
-				list( , $why ) = VigilWP_Rescue_Judge::rules( $this->read( $path, 262144 ), $this->env['host'], isset( $f['x']['at'] ) ? $f['x']['at'] : '' );
+				list( , $why ) = VigilWP_Rescue_Judge::rules( $this->read( $path, self::RULES ), $this->env['host'], isset( $f['x']['at'] ) ? $f['x']['at'] : '' );
 				if ( $why ) {
 					$f['back'] = 1;
 					$this->note( 'came_back', $f['n'] );
@@ -93,8 +109,33 @@ trait VigilWP_Rescue_Fixes {
 	/** Takes a planted file away. When something still calls it, an empty file stays in its place, so that the site does not stop. */
 	private function fix_file( $f ) {
 		$path = $this->abs( $f['n'] );
-		$alien = array_intersect( $f['w'], array( 'never_in_plugin', 'never_in_theme', 'never_in_wordpress' ) ); // the official program never calls it
-		return in_array( 'runs_first', $f['w'], true ) || ! $alien && $this->called( $path, $f['a'] ) ? $this->write( $path, "<?php\n// Emptied by VigilWP Rescue.\n" ) : $this->take( $path );
+		if ( in_array( 'runs_first', $f['w'], true ) ) {
+			return $this->write( $path, "<?php\n// Emptied by VigilWP Rescue.\n" );
+		}
+		if ( ! is_file( $path ) ) {
+			return $this->take( $path );
+		}
+		$alien = array_intersect( $f['w'], array( 'never_in_plugin', 'never_in_theme', 'never_in_wordpress' ) ) && ! $this->changed_beside( $f ); // the official program never calls it
+		$main  = 'themes' === $f['a'] && dirname( dirname( $path ) ) === $this->env['themes'] && 'functions.php' === basename( $path ); // the other files of the theme call what it declares
+		return $main || ! $alien && $this->called( $path, $f['a'] ) ? $this->write( $path, '<?php' . VigilWP_Rescue_Judge::shell( $this->read( $path ) ) ) : $this->take( $path );
+	}
+
+	/** Did somebody also change an official file of the same plugin or theme, and is that change still there? Then it may call this one. */
+	private function changed_beside( $f ) {
+		$home = function ( $g ) {
+			return array( $g['a'], array_slice( explode( '/', $g['n'] ), 0, 3 ) ); // wp-content/themes/name
+		};
+		foreach ( $this->state['found'] as $g ) {
+			if ( ( 'original' === $g['k'] && empty( $g['ok'] ) || 'cut' === $g['k'] ) && $home( $g ) === $home( $f ) ) { // after a cut, the owner's own lines are still there
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Was this file read to its end? Never write back what was not: the rest would be lost. */
+	private function whole( $path, $most ) {
+		return (int) @filesize( $path ) <= $most; // phpcs:ignore WordPress.PHP.NoSilencedErrors
 	}
 
 	/** Is this file named in the programs around it? */
@@ -114,7 +155,7 @@ trait VigilWP_Rescue_Fixes {
 				$list = array_merge( $list, (array) glob( $where ) );
 			}
 		} else {
-			$list = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $top, FilesystemIterator::SKIP_DOTS ) );
+			$list = $this->inside( $top );
 		}
 		foreach ( $list as $f ) {
 			$f = str_replace( '\\', '/', (string) $f );
@@ -160,7 +201,11 @@ trait VigilWP_Rescue_Fixes {
 	/** Takes only the planted sentences out of a program. */
 	private function fix_cut( $f ) {
 		$path = $this->abs( $f['n'] );
-		$new  = VigilWP_Rescue_Judge::cut( $this->read( $path ) );
+		$new  = $this->whole( $path, self::MOST ) ? VigilWP_Rescue_Judge::cut( $this->read( $path ), isset( $f['x']['least'] ) ? $f['x']['least'] : VigilWP_Rescue_Judge::SURE ) : null;
+		if ( null === $new && is_file( $path ) && $this->whole( $path, self::MOST ) ) { // the server stopped us after this one: it is healed already
+			list( $score ) = VigilWP_Rescue_Judge::code( $this->read( $path ) );
+			return $score < VigilWP_Rescue_Judge::ASK;
+		}
 		return null === $new ? false : $this->write( $path, $new );
 	}
 
@@ -169,7 +214,10 @@ trait VigilWP_Rescue_Fixes {
 		if ( ! is_file( $path ) ) {
 			return true;
 		}
-		list( $new ) = VigilWP_Rescue_Judge::rules( $this->read( $path, 262144 ), $this->env['host'], isset( $f['x']['at'] ) ? $f['x']['at'] : '' );
+		if ( ! $this->whole( $path, self::RULES ) ) {
+			return false;
+		}
+		list( $new ) = VigilWP_Rescue_Judge::rules( $this->read( $path, self::RULES ), $this->env['host'], isset( $f['x']['at'] ) ? $f['x']['at'] : '' );
 		$home = (string) $this->option( 'home' );
 		if ( dirname( $path ) . '/' === $this->root && in_array( 'locks_owner_out', $f['w'], true ) && false === strpos( $new, 'index.php [L]' ) && $home === (string) $this->option( 'siteurl' ) && $this->option( 'permalink_structure' ) ) {
 			// Some burglars replace all the rules: the addresses of the pages need WordPress's own part back.
@@ -185,9 +233,12 @@ trait VigilWP_Rescue_Fixes {
 		if ( ! is_file( $path ) ) {
 			return true;
 		}
+		if ( ! $this->whole( $path, self::RULES ) ) {
+			return false;
+		}
 		$new = preg_replace_callback( '/^[^\n]*auto_(?:prepend|append)_file\s*[= ]?\s*["\']?([^"\'\r\n]*)[^\n]*\n?/mi', function ( $m ) use ( $path ) {
 			return null === $this->starter( $path, $m[1] ) ? $m[0] : ''; // the line of a security plugin stays
-		}, $this->read( $path, 262144 ) );
+		}, $this->read( $path, self::RULES ) );
 		$new = preg_replace( '/<IfModule[^>]*>\s*<\/IfModule>\s*/i', '', $new );
 		return '' === trim( preg_replace( '/^\s*[;#][^\n]*$/m', '', $new ) ) && '.htaccess' !== basename( $path ) ? $this->take( $path ) : $this->write( $path, $new );
 	}
@@ -265,8 +316,8 @@ trait VigilWP_Rescue_Fixes {
 				continue;
 			}
 			$this->log( array( 't' => 'pages', 'old' => $old ) );
-			$this->rows( "UPDATE `$t` SET post_name=" . ( $this->lite() ? "SUBSTR(post_name,1,190)||'__trashed'" : "CONCAT(SUBSTR(post_name,1,190),'__trashed')" ) . ", post_status='trash' WHERE ID IN ($in) AND post_status<>'trash'" );
 			$this->rows( "INSERT INTO `$m` (post_id, meta_key, meta_value) VALUES " . implode( ',', $add ) );
+			$this->rows( "UPDATE `$t` SET post_name=" . ( $this->lite() ? "SUBSTR(post_name,1,190)||'__trashed'" : "CONCAT(SUBSTR(post_name,1,190),'__trashed')" ) . ", post_status='trash' WHERE ID IN ($in) AND post_status<>'trash'" );
 		}
 		unset( $this->state['cur']['page'] );
 		return '0' === (string) $this->one( "SELECT COUNT(*) FROM `$t` WHERE post_status IN ('publish','future','private') AND ID IN (" . implode( ',', $ids ? $ids : array( 0 ) ) . ')' );
@@ -292,6 +343,10 @@ trait VigilWP_Rescue_Fixes {
 	}
 
 	private function fix_forget( $f ) {
+		if ( ! empty( $f['x']['keys'] ) ) { // a list with honest entries beside the planted one
+			$v = $this->unpack( $this->option( $f['n'] ) );
+			return is_array( $v ) && $this->set_option( $f['n'], serialize( array_diff_key( $v, array_flip( $f['x']['keys'] ) ) ) ); // phpcs:ignore
+		}
 		$t = $this->env['prefix'] . 'options';
 		foreach ( (array) $this->rows( "SELECT * FROM `$t` WHERE option_name IN (" . $this->q( $f['n'] ) . "," . $this->q( str_replace( '_transient_', '_transient_timeout_', $f['n'] ) ) . ")" ) as $r ) {
 			$this->log( array( 't' => 'row', 'in' => $t, 'row' => array_map( 'base64_encode', $r ) ) );
@@ -321,12 +376,12 @@ trait VigilWP_Rescue_Fixes {
 	}
 
 	private function fix_trigger( $f ) {
-		$name = str_replace( '`', '', $f['n'] );
+		$name = str_replace( '`', '``', $f['n'] );
 		$r    = $this->rows( "SHOW CREATE TRIGGER `$name`", true );
 		if ( ! $r || empty( $r[0]['SQL Original Statement'] ) ) {
 			return false;
 		}
-		$this->log( array( 't' => 'sql', 'sql' => base64_encode( $r[0]['SQL Original Statement'] ) ) ); // phpcs:ignore
+		$this->log( array( 't' => 'sql', 'sql' => base64_encode( $r[0]['SQL Original Statement'] ), 'mode' => isset( $r[0]['sql_mode'] ) ? $r[0]['sql_mode'] : '' ) ); // phpcs:ignore
 		return null !== $this->rows( "DROP TRIGGER `$name`" );
 	}
 
@@ -514,6 +569,7 @@ trait VigilWP_Rescue_Fixes {
 	}
 
 	private function undo_each( $last = false ) {
+		$this->doors = isset( $this->state['cur']['doors'] ) ? $this->state['cur']['doors'] : array();
 		$file  = $this->dir . 'log.php';
 		$lines = is_file( $file ) ? array_slice( file( $file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ), 1 ) : array(); // phpcs:ignore
 		$floor = 0;
@@ -529,7 +585,8 @@ trait VigilWP_Rescue_Fixes {
 		};
 		while ( count( $lines ) > $floor ) {
 			if ( $this->left() <= 0 ) {
-				$c['stay'] = count( $stay );
+				$c['stay']  = count( $stay );
+				$c['doors'] = $this->doors;
 				array_splice( $lines, $floor, 0, $stay );
 				$this->relog( $file, $lines );
 				return false;
@@ -547,18 +604,25 @@ trait VigilWP_Rescue_Fixes {
 					$ok = false;
 				} else {
 					$this->folder( dirname( $path ) );
-					$ok = strlen( $body ) === @file_put_contents( $path, $body ); // phpcs:ignore
-					@chmod( $path, $d['m'] ); // phpcs:ignore
-					@touch( $path, $d['w'] ); // phpcs:ignore
+					$ok = $this->fill( $path, $body );
+					if ( $ok ) {
+						@chmod( $path, $d['m'] ); // phpcs:ignore
+						@touch( $path, $d['w'] ); // phpcs:ignore
+					}
 					$this->fresh( $path );
 				}
 			} elseif ( 'new' === $d['t'] ) {
 				$ok = ! is_file( $this->abs( $d['p'] ) ) || @unlink( $this->abs( $d['p'] ) ); // phpcs:ignore
+			} elseif ( 'dir' === $d['t'] ) {
+				$ok = $this->folder( $this->abs( $d['p'] ) );
+				$this->doors[ $this->abs( $d['p'] ) ] = $d['m']; // its own rights come last: what was inside must get in first
+			} elseif ( 'link' === $d['t'] ) {
+				$ok = is_link( $this->abs( $d['p'] ) ) || function_exists( 'symlink' ) && @symlink( $d['to'], $this->abs( $d['p'] ) ); // phpcs:ignore
 			} elseif ( 'pages' === $d['t'] ) {
 				foreach ( $d['old'] as $o ) {
-					$this->rows( "UPDATE `{$this->env['prefix']}posts` SET post_status=" . $this->q( $o[1] ) . ", post_name=" . $this->q( base64_decode( $o[2] ) ) . " WHERE ID=" . (int) $o[0] ); // phpcs:ignore
+					$ok = $ok && null !== $this->rows( "UPDATE `{$this->env['prefix']}posts` SET post_status=" . $this->q( $o[1] ) . ", post_name=" . $this->q( base64_decode( $o[2] ) ) . " WHERE ID=" . (int) $o[0] ); // phpcs:ignore
 				}
-				$this->rows( "DELETE FROM `{$this->env['prefix']}postmeta` WHERE meta_key IN ('_wp_trash_meta_status','_wp_trash_meta_time','_wp_desired_post_slug','_vigilwp_rescue') AND post_id IN (" . implode( ',', array_map( 'intval', array_column( $d['old'], 0 ) ) ) . ')' );
+				$ok = $ok && null !== $this->rows( "DELETE FROM `{$this->env['prefix']}postmeta` WHERE meta_key IN ('_wp_trash_meta_status','_wp_trash_meta_time','_wp_desired_post_slug','_vigilwp_rescue') AND post_id IN (" . implode( ',', array_map( 'intval', array_column( $d['old'], 0 ) ) ) . ')' );
 			} elseif ( 'cell' === $d['t'] ) {
 				$set = array();
 				foreach ( $d['old'] as $k => $v ) {
@@ -572,7 +636,9 @@ trait VigilWP_Rescue_Fixes {
 				}
 				$ok = null !== $this->rows( "REPLACE INTO `{$d['in']}` (`" . implode( '`,`', array_keys( $d['row'] ) ) . '`) VALUES (' . implode( ',', $v ) . ')' );
 			} elseif ( 'sql' === $d['t'] ) {
+				$this->rows( 'SET SESSION sql_mode=' . $this->q( isset( $d['mode'] ) ? $d['mode'] : '' ), true );
 				$ok = null !== $this->rows( base64_decode( $d['sql'] ) ); // phpcs:ignore
+				$this->rows( "SET SESSION sql_mode=''", true );
 			}
 			if ( ! $ok ) {
 				$this->state['failed'][] = isset( $d['p'] ) ? $d['p'] : $d['t'];
@@ -583,6 +649,9 @@ trait VigilWP_Rescue_Fixes {
 				} ) );
 				$this->state['failed'] = isset( $d['p'] ) ? array_values( array_diff( $this->state['failed'], array( $d['p'] ) ) ) : $this->state['failed'];
 			}
+		}
+		foreach ( $this->doors as $path => $mode ) {
+			@chmod( $path, $mode ); // phpcs:ignore
 		}
 		if ( $last && $floor && ! $stay ) {
 			array_pop( $lines ); // the mark
@@ -628,7 +697,8 @@ trait VigilWP_Rescue_Fixes {
 		$n++;
 		$packed = $this->veil( ( function_exists( 'gzcompress' ) ? 'z' . gzcompress( $body ) : 'r' . $body ), $n );
 		if ( strlen( $packed ) !== @file_put_contents( $this->dir . 'q/' . $n . '.bin', $packed ) ) { // phpcs:ignore
-			return false;
+			@unlink( $this->dir . 'q/' . $n . '.bin' ); // phpcs:ignore
+			$this->halt();
 		}
 		$this->log( array( 't' => 'file', 'p' => $this->rel( $path ), 'q' => $n . '.bin', 'm' => @fileperms( $path ) & 0777, 'w' => @filemtime( $path ) ) ); // phpcs:ignore
 		return true;
@@ -641,7 +711,9 @@ trait VigilWP_Rescue_Fixes {
 			$k = $this->load( 'veil' );
 			if ( ! $k ) {
 				$k = array( bin2hex( random_bytes( 32 ) ) );
-				$this->save( 'veil', $k );
+				if ( ! $this->save( 'veil', $k ) ) { // copies whose key is lost are only noise
+					$this->halt();
+				}
 			}
 			$key = hex2bin( $k[0] );
 		}
@@ -666,9 +738,11 @@ trait VigilWP_Rescue_Fixes {
 			return false;
 		}
 		if ( ! @unlink( $path ) ) { // phpcs:ignore
+			$mode = @fileperms( dirname( $path ) ) & 0777; // phpcs:ignore
 			@chmod( dirname( $path ), 0755 ); // phpcs:ignore
 			@chmod( $path, 0644 ); // phpcs:ignore
 			@unlink( $path ); // phpcs:ignore
+			@chmod( dirname( $path ), $mode ); // phpcs:ignore
 		}
 		$this->fresh( $path );
 		clearstatcache();
@@ -677,22 +751,55 @@ trait VigilWP_Rescue_Fixes {
 
 	/** A whole folder, file by file, so that nothing in the quarantine can run. Null means "not finished yet". */
 	private function take_folder( $path ) {
-		$n = 0;
-		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $path, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $f ) {
+		$n   = 0;
+		$bad = 0;
+		foreach ( $this->inside( $path, true ) as $f ) {
 			if ( 0 === ++$n % 20 && $this->left() <= 0 ) {
 				return null;
 			}
-			if ( $f->isDir() && ! $f->isLink() ) {
-				@rmdir( $f->getPathname() ); // phpcs:ignore
-			} elseif ( $f->isLink() ) {
-				@unlink( $f->getPathname() ); // phpcs:ignore
-			} elseif ( ! $this->take( $f->getPathname() ) ) {
+			if ( is_link( $f ) ) {
+				$to = function_exists( 'readlink' ) ? @readlink( $f ) : false; // phpcs:ignore
+				if ( false === $to ) {
+					return false; // nobody could put it back
+				}
+				$this->log( array( 't' => 'link', 'p' => $this->rel( $f ), 'to' => $to ) );
+				@unlink( $f ); // phpcs:ignore
+			} elseif ( is_dir( $f ) ) {
+				$this->take_dir( $f );
+			} elseif ( ! $this->take( $f ) && ++$bad > 50 ) { // one that stays does not save the others, but a whole folder that nobody can change is not tried for ever
 				return false;
 			}
 		}
-		@rmdir( $path ); // phpcs:ignore
+		$this->take_dir( $path );
 		clearstatcache();
 		return ! file_exists( $path );
+	}
+
+	/** A folder that is empty now. */
+	private function take_dir( $path ) {
+		$this->note_dir( $path );
+		@rmdir( $path ); // phpcs:ignore
+	}
+
+	/** A folder and its rights, in the log. */
+	private function note_dir( $path ) {
+		$this->log( array( 't' => 'dir', 'p' => $this->rel( $path ), 'm' => @fileperms( $path ) & 0777 ) ); // phpcs:ignore
+	}
+
+	/** Everything in a folder, the deepest first. $open: a folder that is closed is opened first. When that is impossible, it is passed over. */
+	private function inside( $path, $open = false ) {
+		if ( $open && ! ( is_readable( $path ) && is_writable( $path ) ) ) { // phpcs:ignore
+			$this->note_dir( $path );
+			@chmod( $path, 0755 ); // phpcs:ignore
+		}
+		foreach ( array_diff( (array) @scandir( $path ), array( '.', '..', false ) ) as $f ) { // phpcs:ignore
+			if ( is_dir( "$path/$f" ) && ! is_link( "$path/$f" ) ) {
+				foreach ( $this->inside( "$path/$f", $open ) as $x ) {
+					yield $x;
+				}
+			}
+			yield "$path/$f";
+		}
 	}
 
 	private function write( $path, $body ) {
@@ -703,16 +810,29 @@ trait VigilWP_Rescue_Fixes {
 		if ( ! $old ) {
 			$this->log( array( 't' => 'new', 'p' => $this->rel( $path ) ) );
 		}
-		$mode = $old ? @fileperms( $path ) & 0777 : 0644; // phpcs:ignore
-		if ( $old && ! is_writable( $path ) ) { // phpcs:ignore
+		$ok = $this->fill( $path, $body );
+		$this->fresh( $path );
+		return $ok;
+	}
+
+	/** Writes a whole file, also a read-only one, or one of somebody else in a folder that is ours. When that is impossible, what was there stays. */
+	private function fill( $path, $body ) {
+		clearstatcache();
+		$old  = is_file( $path ) ? @file_get_contents( $path ) : null; // phpcs:ignore
+		$mode = null === $old ? 0644 : @fileperms( $path ) & 0777; // phpcs:ignore
+		if ( null !== $old && ! is_writable( $path ) ) { // phpcs:ignore
 			@chmod( $path, 0644 ); // phpcs:ignore
 		}
 		$ok = strlen( $body ) === @file_put_contents( $path, $body ); // phpcs:ignore
-		if ( ! $ok && $old && @unlink( $path ) ) { // phpcs:ignore -- a file that belongs to somebody else, in a folder that is ours
+		if ( ! $ok && null !== $old && @unlink( $path ) ) { // phpcs:ignore -- a file that belongs to somebody else, in a folder that is ours
 			$ok = strlen( $body ) === @file_put_contents( $path, $body ); // phpcs:ignore
 		}
+		if ( ! $ok && is_string( $old ) ) { // a full disk: half a program would stop the site, and the old one did fit
+			@file_put_contents( $path, $old ); // phpcs:ignore
+		} elseif ( ! $ok && null === $old ) {
+			@unlink( $path ); // phpcs:ignore
+		}
 		@chmod( $path, $mode ); // phpcs:ignore
-		$this->fresh( $path );
 		return $ok;
 	}
 
@@ -731,9 +851,9 @@ trait VigilWP_Rescue_Fixes {
 		if ( ! is_dir( $path ) || is_link( $path ) ) {
 			return;
 		}
-		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $path, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $f ) {
-			if ( $f->isFile() && preg_match( '/\.(?:html?|gz|br|php|xml|json|meta)(?:_gzip)?$/i', $f->getFilename() ) && '.htaccess' !== $f->getFilename() ) {
-				@unlink( $f->getPathname() ); // phpcs:ignore
+		foreach ( $this->inside( $path ) as $f ) {
+			if ( is_file( $f ) && preg_match( '/\.(?:html?|gz|br|php|xml|json|meta)(?:_gzip)?$/i', $f ) ) {
+				@unlink( $f ); // phpcs:ignore
 			}
 		}
 	}
@@ -792,8 +912,13 @@ trait VigilWP_Rescue_Fixes {
 				return;
 			}
 		}
+		$this->halt();
+	}
+
+	/** No copy, no change. */
+	private function halt() {
 		$this->closed( false );
-		throw new RuntimeException( 'VigilWP: nothing more was changed, because the log cannot be written. Is the disk full?' );
+		throw new RuntimeException( 'VigilWP: nothing more was changed, because no copy could be kept. Is the disk full?' );
 	}
 
 	private function closed( $yes ) {
